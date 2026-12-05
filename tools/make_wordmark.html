@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!--
+  Renders the "DECK" wordmark (crates/deck-app/assets/wordmark.svg) at 3x with the Orbitron font
+  (SIL Open Font License, loaded from Google Fonts), then offers wordmark.png for download.
+  Serve this folder over http (e.g. `python -m http.server`), open the page, click the button,
+  put the file in crates/deck-app/assets/ and run tools/make_wordmark.ps1 to produce wordmark.rgba.
+
+  Dessine le logotype « DECK » (crates/deck-app/assets/wordmark.svg) en 3x avec la police Orbitron
+  (licence SIL Open Font License, chargée depuis Google Fonts), puis propose wordmark.png au téléchargement.
+  Servir ce dossier en http (ex. `python -m http.server`), ouvrir la page, cliquer sur le bouton,
+  placer le fichier dans crates/deck-app/assets/ puis lancer tools/make_wordmark.ps1 pour obtenir wordmark.rgba.
+-->
+<html><head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@800&display=block">
+</head>
+<body style="background:#0b1018;color:#ccc;font-family:sans-serif">
+<canvas id="c" style="display:block;margin:16px 0"></canvas>
+<button id="dl">wordmark.png</button>
+<script>
+const SCALE = 3, W = 82, H = 27, TOP = 8; // display size in points, 8 pt of font ascent cropped / taille d'affichage en points, 8 pt d'ascendante rognés
+async function render() {
+  await document.fonts.load('800 22px Orbitron');
+  const c = document.getElementById('c');
+  c.width = W * SCALE; c.height = H * SCALE;
+  const g = c.getContext('2d');
+  g.scale(SCALE, SCALE);
+  g.translate(0, -TOP);
+  g.font = '800 22px Orbitron';
+  g.letterSpacing = '3px';
+  g.fillStyle = '#f1f5f9';
+  g.fillText('DECK', 1, 25);
+  const w = g.measureText('DECK').width - 3;
+  const grad = g.createLinearGradient(1, 0, 1 + w, 0);
+  grad.addColorStop(0, '#7c3aed'); grad.addColorStop(0.5, '#c026d3'); grad.addColorStop(1, '#22d3ee');
+  g.fillStyle = grad;
+  g.beginPath(); g.roundRect(1, 31, w, 3, 1.5); g.fill();
+}
+render();
+document.getElementById('dl').onclick = () => {
+  const a = document.createElement('a');
+  a.download = 'wordmark.png';
+  a.href = document.getElementById('c').toDataURL('image/png');
+  a.click();
+};
+</script>
+</body></html>

@@ -1,0 +1,77 @@
+[workspace]
+resolver = "2"
+members = ["crates/deck-core", "crates/deck-debug", "crates/deck-app"]
+
+[workspace.package]
+edition = "2021"
+version = "1.3.0"
+license = "MIT"
+
+[workspace.dependencies]
+deck-core = { path = "crates/deck-core" }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+crossbeam-channel = "0.5"
+hidapi = "2.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_System_LibraryLoader",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_Graphics_Gdi",
+    "Win32_Globalization",
+] }
+# OpenGL renderer (glow) only: much lighter than wgpu for a 2D interface.
+# System fonts are loaded directly on Windows, avoiding embedded default_fonts and accesskit overhead.
+#
+# Moteur de rendu OpenGL (glow) uniquement : bien plus léger que wgpu pour une interface 2D.
+# Les polices système sont chargées directement sous Windows, évitant le surcoût de default_fonts et d'accesskit.
+eframe = { version = "0.37", default-features = false, features = [
+    "clipboard",
+    "links",
+    "glow",
+    "x11",
+    "wayland",
+] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+rodio = "0.23"
+tray-icon = "0.27"
+rfd = "0.18"
+libc = "0.2"
+gtk = "0.19"
+core-foundation-sys = "0.8"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_System_ProcessStatus",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_Globalization",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

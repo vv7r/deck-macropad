@@ -1,0 +1,4 @@
+# Link the C runtime statically: Deck.exe runs without the Visual C++ redistributable.
+# Liaison statique du runtime C : Deck.exe fonctionne sans le redistribuable Visual C++.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

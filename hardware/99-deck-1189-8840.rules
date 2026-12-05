@@ -1,0 +1,14 @@
+# Linux udev rules for the 1189:8840 USB macropad (Deck app & custom firmware).
+# Règles udev Linux pour le macropad USB 1189:8840 (application Deck et firmware maison).
+#
+# Copy to /etc/udev/rules.d/99-deck-1189-8840.rules and run:
+# Copier dans /etc/udev/rules.d/99-deck-1189-8840.rules puis exécuter :
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# Allow non-root HID programming & LED control on MI_00 / hidraw
+# Autorise la programmation HID et le pilotage des LED sans root sur MI_00 / hidraw
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1189", ATTRS{idProduct}=="8840", MODE="0660", TAG+="uaccess"
+
+# Allow non-root background key/knob reading on /dev/input/event*
+# Autorise la lecture en arrière-plan des touches et potentiomètres sans root sur /dev/input/event*
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="1189", ATTRS{idProduct}=="8840", MODE="0660", TAG+="uaccess"

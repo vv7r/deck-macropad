@@ -1,0 +1,14 @@
+/target
+/dist
+/hardware/esp32c6-backup/
+/hardware/dump/jl-uboot-tool/
+/hardware/deck-firmware-backup/
+/hardware/sdk/
+/hardware/testfw/*.log
+/hardware/testfw/*.key
+/hardware/usbkey/jieli_usbkey/build/
+/.claude/
+/skills-lock.json
+__pycache__/
+*.py[cod]
+.DS_Store
