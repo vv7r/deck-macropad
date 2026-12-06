@@ -132,8 +132,9 @@ impl fmt::Display for Shortcut {
 mod imp {
     use super::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC,
+        VIRTUAL_KEY,
     };
 
     pub fn key_label(v: u16) -> String {
@@ -183,6 +184,27 @@ mod imp {
         .map(|(_, v)| *v)
         .collect();
         let mut inputs = Vec::new();
+        // The deck's key codes hold Ctrl+Shift while the key is down (deck_core::mapping::code_of), and
+        // the action fires on that press: release the Ctrl/Shift the shortcut does not ask for, or they
+        // would add to it (Ctrl+C would become Ctrl+Shift+C). Not restored: the deck releases its own.
+        // Alt is left alone (a lone Alt release opens the window's menu bar).
+        //
+        // Les codes des touches du deck maintiennent Ctrl+Maj pendant l'appui (deck_core::mapping::code_of),
+        // et l'action se déclenche à cet appui : on relâche les Ctrl/Maj que le raccourci ne demande pas,
+        // sinon ils s'y ajouteraient (Ctrl+C deviendrait Ctrl+Maj+C). Pas de rétablissement : le deck relâche
+        // les siens. Alt n'est pas touché (un Alt relâché seul ouvre la barre de menus de la fenêtre).
+        for (bit, held) in [
+            (modifiers::CTRL, [vk::LCONTROL, vk::RCONTROL]),
+            (modifiers::SHIFT, [vk::LSHIFT, vk::RSHIFT]),
+        ] {
+            if sc.mods & bit == 0 {
+                for v in held {
+                    if unsafe { GetAsyncKeyState(v as i32) } < 0 {
+                        inputs.push(key_input(v, true));
+                    }
+                }
+            }
+        }
         for &m in &mods {
             inputs.push(key_input(m, false));
         }

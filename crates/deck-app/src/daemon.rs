@@ -171,8 +171,45 @@ fn trim_working_set() {
     }
 }
 
+/// macOS: clicks on the menu bar icon only arrive through NSApplication's event queue, which a bare
+/// CFRunLoop does not drain.
+///
+/// macOS : les clics sur l'icône de la barre des menus n'arrivent que par la file d'événements de
+/// NSApplication, qu'une simple boucle CFRunLoop ne vide pas.
+#[cfg(target_os = "macos")]
+mod mac_app {
+    use objc2::rc::Retained;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEventMask};
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
+
+    /// Menu bar app ("accessory": no Dock icon), ready to receive events. Main thread only.
+    ///
+    /// Appli de barre des menus (« accessoire » : pas d'icône dans le Dock), prête à recevoir les événements.
+    pub fn init() -> Option<Retained<NSApplication>> {
+        let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+        let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        app.finishLaunching();
+        Some(app)
+    }
+
+    /// Waits up to `secs` for an event, then handles every pending one.
+    ///
+    /// Attend un événement au plus `secs` secondes, puis traite tous ceux en attente.
+    pub fn pump(app: &NSApplication, secs: f64) {
+        let mode = unsafe { NSDefaultRunLoopMode };
+        let mut until = NSDate::dateWithTimeIntervalSinceNow(secs);
+        while let Some(ev) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), mode, true) {
+            app.sendEvent(&ev);
+            until = NSDate::distantPast();
+        }
+    }
+}
+
 pub fn run(start_hidden: bool) -> anyhow::Result<()> {
     audio::com_init();
+    #[cfg(target_os = "macos")]
+    let ns_app = mac_app::init();
     let (config, load_error) = Config::load();
     let initial_lang = crate::i18n::resolve(config.ui.language);
     crate::i18n::set(initial_lang);
@@ -345,7 +382,12 @@ pub fn run(start_hidden: bool) -> anyhow::Result<()> {
     unsafe {
         use core_foundation_sys::runloop::{kCFRunLoopDefaultMode, CFRunLoopRunInMode};
         loop {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 0);
+            match &ns_app {
+                Some(app) => mac_app::pump(app, 0.1),
+                None => {
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 0);
+                }
+            }
             let mut quit = false;
             while let Ok(cmd) = main_rx.try_recv() {
                 match cmd {
@@ -622,9 +664,14 @@ fn handle_ui_cmd(
         UiCmd::StopSounds => sound.send(SoundCmd::StopAll),
         UiCmd::ShowOverlay { content, cfg } => overlay.show(content, &cfg),
         UiCmd::SetCalibrating(on) => {
+            // Calibrating maps the codes seen so far: forget the last unknown one (its warning stayed 60 s).
+            // La calibration associe les codes vus jusque-là : on oublie le dernier inconnu (son avertissement restait 60 s).
+            let mut live = shared.live.lock().unwrap();
+            live.last_unknown = None;
             if on {
-                shared.live.lock().unwrap().calib_sigs.clear();
+                live.calib_sigs.clear();
             }
+            drop(live);
             shared.calibrating.store(on, Ordering::SeqCst);
             if let Some(l) = listener {
                 let mouse = needs_mouse(&shared.config.read().unwrap());
@@ -683,6 +730,7 @@ fn spawn_worker(
                 device_checked: None,
                 fw: None,
                 fw_checked: None,
+                fw_retry_at: None,
                 led_sent: Some(init_cfg.led),
                 led_orientation: Some(init_cfg.ui.orientation),
                 led_changed_at: None,
@@ -878,6 +926,10 @@ struct HwWorker {
     device_checked: Option<Instant>,
     fw: Option<deck_core::firmware::FwInfo>,
     fw_checked: Option<bool>,
+    /// Next firmware query after a failed open (macOS: Input Monitoring not granted yet).
+    ///
+    /// Prochaine interrogation du firmware après un échec d'ouverture (macOS : Surveillance de l'entrée pas encore autorisée).
+    fw_retry_at: Option<Instant>,
     led_sent: Option<LedConfig>,
     led_orientation: Option<Orientation>,
     led_changed_at: Option<Instant>,
@@ -948,8 +1000,12 @@ impl HwWorker {
                 dirty = true;
             }
         }
+        if self.fw_retry_at.is_some_and(|t| Instant::now() >= t) {
+            self.fw_checked = None;
+        }
         if self.fw_checked != Some(self.device_connected) {
             self.fw_checked = Some(self.device_connected);
+            let retrying = self.fw_retry_at.take().is_some();
             self.fw = None;
             dirty = true;
             if self.device_connected {
@@ -969,7 +1025,14 @@ impl HwWorker {
                         self.fx_clock_at = None;
                     }
                     Ok(None) => {}
-                    Err(e) => self.log(trf!("{} Firmware : {e:#}", "{} Firmware: {e:#}", icon::NONE)),
+                    // The deck could not be opened: try again in 5 s (logged once).
+                    // Le deck n'a pas pu être ouvert : nouvel essai dans 5 s (journalisé une fois).
+                    Err(e) => {
+                        if !retrying {
+                            self.log(trf!("{} Firmware : {e:#}", "{} Firmware: {e:#}", icon::NONE));
+                        }
+                        self.fw_retry_at = Some(Instant::now() + Duration::from_secs(5));
+                    }
                 }
             }
         }
@@ -1008,7 +1071,7 @@ impl HwWorker {
     fn apply_leds(&mut self, led: &LedConfig, orientation: Orientation, mapping: &[crate::config::MappingEntry]) {
         let led_index_of_key = |k: u8| -> Option<usize> {
             mapping.iter().find(|e| e.control == Control::Key(k)).and_then(|e| match e.signature {
-                Signature::Key { mods: 0, vk } if (0x7C..0x7C + 12).contains(&vk) => Some((vk - 0x7C) as usize),
+                Signature::Key { mods, vk } => deck_core::mapping::key_of_code(mods, vk).map(usize::from),
                 _ => None,
             })
         };

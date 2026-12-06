@@ -1,7 +1,7 @@
 # Deck
 
 <p align="center">
-  <a href="../../releases"><img alt="release v1.3.0" src="https://img.shields.io/badge/release-v1.3.0-007ec6"></a>
+  <a href="../../releases"><img alt="release v1.3.1" src="https://img.shields.io/badge/release-v1.3.1-007ec6"></a>
   <img alt="platform Windows | Linux x64 | macOS arm64" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-007ec6">
   <img alt="runtime none" src="https://img.shields.io/badge/runtime-none-2ea043">
   <img alt="built with Rust + egui" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-b7410e">
@@ -58,8 +58,8 @@ Cross-platform desktop controller (**Windows**, **Linux**, **macOS**) and custom
   - **Stop All Sounds** & **Switch Profile** (cycle or jump to a specific profile).
   - **Drag & Drop**: drag a key onto another in the Keys view to swap their actions, labels, and per-key LED colors.
 - **2 Clickable Knobs**:
-  - **Applications mode**: turn to adjust the volume of a specific app playing audio (Spotify, Discord, games, browser…); click the knob to cycle through active audio sessions (*Windows Core Audio & Linux PipeWire/PulseAudio*).
-  - **Audio Output mode**: turn to adjust output volume; click the knob to cycle and switch the **system default audio output** instantly (*Windows native COM, Linux `pactl`, macOS `SwitchAudioSource` / `osascript`*).
+  - **Applications mode**: turn to adjust the volume of a specific app playing audio (Spotify, Discord, games, browser…); click the knob to cycle through active audio sessions (*Windows Core Audio, Linux PipeWire/PulseAudio, macOS 14.2+ Core Audio process taps*).
+  - **Audio Output mode**: turn to adjust output volume; click the knob to cycle and switch the **system default audio output** instantly (*Windows native COM, Linux `pactl`, macOS CoreAudio + `SwitchAudioSource` to switch outputs*).
 - **Click-Through On-Screen Overlay**:
   - Crisp HUD showing target name, color-coded dots, mute state, and volume bar. Never steals focus from fullscreen games. Adjustable screen anchor, margins, scale, opacity, display duration, and active-monitor tracking.
 - **Profiles, Orientations & Themes**:
@@ -97,7 +97,7 @@ The desktop app and the custom firmware are **independent and complementary**:
 | Live volume bar on key LEDs when turning a knob | ✘ | ✔ (target color or custom color, brightness, hold time) |
 | One-click reboot into USB update mode (`UBOOT`) | ✘ (requires ESP32 USB key once) | ✔ (**Device → Restart in update mode**) |
 
-> **When the Deck app is not running**: the deck emits standard harmless keycodes programmed once by the setup wizard (`F13–F24` and `Ctrl+Alt+Shift+F13–F18`), and its LEDs keep running standalone in hardware from internal flash.
+> **When the Deck app is not running**: the deck emits standard harmless keycodes programmed once by the setup wizard (`Ctrl+Shift+F13–F24` for the keys, `Ctrl+Alt+Shift+F13–F18` for the knobs — never a bare F-key, which systems reserve, e.g. `F14`/`F15` = display brightness on macOS), and its LEDs keep running standalone in hardware from internal flash.
 
 ---
 
@@ -126,17 +126,35 @@ Download the archive or binary for your OS from the [Releases](../../releases) p
    ```
 4. Config file: **`~/.config/deck/config.toml`**.
 
-### macOS (`Deck-macos-arm64`)
-1. Make the binary executable and launch it (`chmod +x Deck-macos-arm64 && ./Deck-macos-arm64`).
-2. In **System Settings → Privacy & Security**, grant `Deck` permission under:
-   - **Input Monitoring** (so `IOHIDManager` can read the deck's `F13–F24` keys in the background).
-   - **Accessibility** (if you use the **Keyboard Shortcut** key action via `CGEventPost`).
-3. *(Optional)* Install `SwitchAudioSource` (`brew install switchaudio-osx`) if you want knob clicks to cycle between multiple macOS audio output devices (master output volume works natively via `osascript`).
-4. Config file: **`~/Library/Application Support/deck/config.toml`**.
+### macOS (`Deck-macos-arm64.dmg`, Apple Silicon)
+1. Open the `.dmg` and drag **Deck** into **Applications**.
+2. First launch: the app is not notarized by Apple, so macOS blocks it once. Right-click **Deck** in Applications → **Open**, or go to **System Settings → Privacy & Security** and click **Open Anyway**. Deck then lives in the **menu bar** (no Dock icon); its settings window opens from there.
+3. Allow **Deck** in **System Settings → Privacy & Security**:
+
+   | Setting | What it is for |
+   |---|---|
+   | **Input Monitoring** | **Required.** Reading the deck's keys and knobs (`IOHIDManager`). Without it the deck shows as connected, but keys and knobs do nothing. |
+   | **Screen & System Audio Recording** → **System Audio Recording Only** | The knobs' **Applications** mode (per-app volume, macOS 14.2+). macOS asks the first time you turn such a knob. |
+   | **Accessibility** | The **Keyboard Shortcut** key action (`CGEventPost`). |
+
+   macOS asks for each permission only once. If **Deck** is missing from a list (request dismissed, entry removed…), click **+** under the list, press **⌘⇧G**, type `/Applications/Deck.app` and switch it on — or drag **Deck** from the Finder into the list. Deck picks the permission up by itself, no restart needed.
+4. **After every Deck update**: Deck is signed *ad hoc* (no paid Apple Developer ID), so macOS ties each permission to the exact build and silently stops honouring it when the app changes. Symptom: the deck is detected, but keys and knobs do nothing (or per-app volume reports a permission error). Fix: in each list above, select **Deck**, remove it with **−**, then add it back with **+**.
+5. **Coming from an earlier Deck version**: run **Device → Set up the deck…** again, **Step 1 included**. Keys now send `Ctrl+Shift+F13–F24`: the former bare `F14`/`F15` change the Mac's display brightness before Deck can see them. (Old codes are still recognised, so nothing breaks in the meantime.)
+6. **Custom firmware**: detected on macOS as on Windows (**Device** page: *Deck firmware v1.5 detected*). macOS does not send the HID `SET_IDLE` request the deck's USB stack waits for before answering, so Deck sends it itself.
+7. **Per-app volume** (*Applications* knob mode): lists the apps with a Dock icon that played sound in the last 10 minutes (a browser's audio helper counts as the browser). macOS has no per-app volume API: below 100 %, Deck mutes the app's own output through a Core Audio *process tap* and plays it again at the chosen volume on the default output; back at 100 %, the tap is removed and the sound takes its normal path again.
+8. *(Optional)* Install `SwitchAudioSource` (`brew install switchaudio-osx`) to switch between audio outputs with a knob click. Output volume and mute work natively (CoreAudio).
+9. Config file: **`~/Library/Application Support/deck/config.toml`**.
+10. **Debug tool** (`deck-debug-macos-arm64`, optional): a plain executable. Make it runnable and launch it from **Terminal**:
+    ```bash
+    xattr -d com.apple.quarantine deck-debug-macos-arm64
+    chmod +x deck-debug-macos-arm64
+    ./deck-debug-macos-arm64
+    ```
+    Started from Terminal, it uses **Terminal**'s permissions: allow **Terminal** under **Input Monitoring** to see the deck's keys in it.
 
 ### First-Time Calibration (All OSes)
 1. Open **Device → Set up the deck…**:
-   - **Step 1** writes non-conflicting `F13–F24` keycodes into the deck's internal memory (only needed once).
+   - **Step 1** writes non-conflicting keycodes (`Ctrl+Shift+F13–F24`, `Ctrl+Alt+Shift+F13–F18`) into the deck's internal memory (once, and again after updating from an earlier Deck version).
    - **Step 2** asks you to press each key and turn/click each knob once so physical positions match your layout.
 2. Closing the window (`[X]`) exits the GUI process and leaves only the lightweight tray daemon running; choose **Quit** in the tray menu to stop everything.
 
@@ -364,7 +382,7 @@ Requires a **Rust stable** toolchain (`1.80+`):
   cargo test --workspace
   ```
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) compiles and tests **Windows**, **Linux**, and **macOS** builds on every push, and attaches all three binaries to GitHub Releases on `vX.Y.Z` tags.
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) compiles and tests **Windows**, **Linux**, and **macOS** builds on every push, and attaches the binaries (macOS: `Deck.app` in a `.dmg`, built by [`tools/macos_bundle.sh`](tools/macos_bundle.sh)) to GitHub Releases on `vX.Y.Z` tags.
 
 ---
 
@@ -372,7 +390,7 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) co
 
 - `deck-tool.bat` / `deck-tool.sh` / `hardware/deck_tool.py` — Unified bilingual interactive assistant for UBOOT, backup, `.key` generation, build, flash, and factory restore across Windows, Linux, and macOS.
 - `crates/deck-core` — Cross-platform USB HID discovery (`hidapi`), vendor protocol (`03 FE …`), low-overhead raw key listener (`Win32 RawInput` / Linux `evdev` / macOS `IOHIDManager`), 18-control decoder, custom firmware protocol (`03 FA …`).
-- `crates/deck-app` — Lightweight tray daemon (`daemon.rs`), IPC (`Named Pipe` on Windows / `UnixStream` on Linux & macOS), system audio controller (`Core Audio` / `pactl` / `osascript`), `rodio` soundboard (`sound.rs`), click-through OSD (`overlay.rs`), and on-demand `egui` settings UI (`ui/`).
+- `crates/deck-app` — Lightweight tray daemon (`daemon.rs`), IPC (`Named Pipe` on Windows / `UnixStream` on Linux & macOS), system audio controller (`Core Audio` / `pactl` / macOS CoreAudio with per-app process taps in `mac_audio.rs`), `rodio` soundboard (`sound.rs`), click-through OSD (`overlay.rs`), and on-demand `egui` settings UI (`ui/`).
 - `crates/deck-debug` — Standalone diagnostic GUI (raw HID/input monitor, interactive learning, packet tester).
 - `hardware/99-deck-1189-8840.rules` — Linux `udev` rule granting non-root `hidraw` & `evdev` access for `1189:8840`.
 - `hardware/usbkey` — ESP32 Arduino sketch & helper script for first-time `UBOOT` entry ([EN](hardware/usbkey/README.md) · [FR](hardware/usbkey/LISEZMOI.md)).

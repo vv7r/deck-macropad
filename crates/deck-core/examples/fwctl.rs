@@ -25,6 +25,8 @@ fn main() -> Result<()> {
         .device_list()
         .find(|d| d.vendor_id() == DECK_VID && d.product_id() == DECK_PID && d.interface_number() == PROGRAM_INTERFACE)
         .ok_or_else(|| anyhow!("deck introuvable (MI_00)"))?;
+    // macOS: SET_IDLE so the firmware can answer / macOS : SET_IDLE pour que le firmware puisse répondre
+    deck_core::device::enable_program_replies(info);
     let dev = info.open_device(&api).context("ouverture MI_00")?;
 
     let send = |payload: &[u8]| -> Result<()> {

@@ -145,8 +145,8 @@ pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 tr!(
-                    "Le deck reçoit des codes que personne d'autre n'utilise (F13–F24…). C'est enregistré dans sa mémoire : à faire une seule fois, ou après avoir utilisé l'appli d'origine.",
-                    "The deck gets codes nobody else uses (F13–F24…). They are stored in its memory: do it once, or after using the vendor app."
+                    "Le deck reçoit des codes que personne d'autre n'utilise (Ctrl+Maj+F13–F24…, jamais une touche F seule). C'est enregistré dans sa mémoire : à faire une seule fois, ou après avoir utilisé l'appli d'origine.",
+                    "The deck gets codes nobody else uses (Ctrl+Shift+F13–F24…, never a bare F-key). They are stored in its memory: do it once, or after using the vendor app."
                 ),
             );
             if error {

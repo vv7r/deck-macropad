@@ -1,7 +1,7 @@
 # Deck
 
 <p align="center">
-  <a href="../../releases"><img alt="release v1.3.0" src="https://img.shields.io/badge/release-v1.3.0-007ec6"></a>
+  <a href="../../releases"><img alt="release v1.3.1" src="https://img.shields.io/badge/release-v1.3.1-007ec6"></a>
   <img alt="platform Windows | Linux x64 | macOS arm64" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-007ec6">
   <img alt="runtime none" src="https://img.shields.io/badge/runtime-none-2ea043">
   <img alt="built with Rust + egui" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-b7410e">
@@ -58,8 +58,8 @@ Contrôleur de bureau multi-plateforme (**Windows**, **Linux**, **macOS**) et fi
   - **Stop sons** & **Changement de profil** (profil suivant en boucle ou profil précis).
   - **Glisser-déposer** : glisse une touche sur une autre dans la page *Touches* pour échanger leurs actions, noms et couleurs.
 - **2 potentiomètres cliquables** :
-  - **Mode Applications** : tourner règle le volume d'une application qui joue du son (Spotify, Discord, jeu, navigateur…) ; cliquer passe à l'application suivante (*Windows Core Audio & Linux PipeWire/PulseAudio*).
-  - **Mode Sortie audio** : tourner règle le volume de la sortie ; cliquer bascule aussi instantanément la **sortie audio par défaut du système** sur la suivante dans ta liste (*COM natif sous Windows, `pactl` sous Linux, `SwitchAudioSource` / `osascript` sous macOS*).
+  - **Mode Applications** : tourner règle le volume d'une application qui joue du son (Spotify, Discord, jeu, navigateur…) ; cliquer passe à l'application suivante (*Windows Core Audio, Linux PipeWire/PulseAudio, prises audio Core Audio sous macOS 14.2+*).
+  - **Mode Sortie audio** : tourner règle le volume de la sortie ; cliquer bascule aussi instantanément la **sortie audio par défaut du système** sur la suivante dans ta liste (*COM natif sous Windows, `pactl` sous Linux, CoreAudio + `SwitchAudioSource` pour changer de sortie sous macOS*).
 - **Overlay à l'écran (click-through)** :
   - Barre discrète affichant la cible, ses pastilles de couleur, l'état muet et le niveau sonore. Ne prend jamais le focus (idéal en plein écran en jeu) et laisse passer les clics. Position, marges, taille, opacité, durée et suivi de l'écran actif réglables.
 - **Profils, orientations et thèmes** :
@@ -97,7 +97,7 @@ L'application de bureau et le firmware maison sont **deux briques indépendantes
 | Barre de volume sur les touches en tournant un potentiomètre | ✘ | ✔ (couleur de la cible ou au choix, luminosité, délai de retour) |
 | Passage en mode mise à jour USB (`UBOOT`) en 1 clic | ✘ (nécessite un ESP32 la 1ʳᵉ fois) | ✔ (**Appareil → Redémarrer en mode mise à jour**) |
 
-> **Quand l'application Deck n'est pas lancée** : le deck envoie les codes neutres écrits par l'assistant de configuration (`F13–F24` et `Ctrl+Alt+Maj+F13–F18`), ignorés par la quasi-totalité des logiciels, et l'éclairage enregistré dans la mémoire du deck continue de tourner de façon autonome.
+> **Quand l'application Deck n'est pas lancée** : le deck envoie les codes neutres écrits par l'assistant de configuration (`Ctrl+Maj+F13–F24` pour les touches, `Ctrl+Alt+Maj+F13–F18` pour les potentiomètres — jamais une touche F seule, que les systèmes se réservent, ex. `F14`/`F15` = luminosité de l'écran sous macOS), ignorés par la quasi-totalité des logiciels, et l'éclairage enregistré dans la mémoire du deck continue de tourner de façon autonome.
 
 ---
 
@@ -126,17 +126,35 @@ Télécharge l'exécutable correspondant à ton système depuis la page [Release
    ```
 4. Fichier de configuration : **`~/.config/deck/config.toml`**.
 
-### macOS (`Deck-macos-arm64`)
-1. Rends le binaire exécutable et lance-le (`chmod +x Deck-macos-arm64 && ./Deck-macos-arm64`).
-2. Dans **Réglages Système → Confidentialité et sécurité**, autorise `Deck` dans :
-   - **Surveillance de l'entrée (Input Monitoring)** : pour lire les touches `F13–F24` du deck en arrière-plan via `IOHIDManager`.
-   - **Accessibilité (Accessibility)** : si tu utilises l'action **Raccourci clavier** (`CGEventPost`).
-3. *(Optionnel)* Installe `SwitchAudioSource` (`brew install switchaudio-osx`) pour basculer entre plusieurs sorties audio au clic d'un potentiomètre (le réglage du volume principal fonctionne nativement via `osascript`).
-4. Fichier de configuration : **`~/Library/Application Support/deck/config.toml`**.
+### macOS (`Deck-macos-arm64.dmg`, Apple Silicon)
+1. Ouvre le `.dmg` et glisse **Deck** dans **Applications**.
+2. Premier lancement : l'appli n'est pas notariée par Apple, donc macOS la bloque une fois. Fais un clic droit sur **Deck** dans Applications → **Ouvrir**, ou va dans **Réglages Système → Confidentialité et sécurité** et clique sur **Ouvrir quand même**. Deck vit ensuite dans la **barre des menus** (pas d'icône dans le Dock) ; sa fenêtre de réglages s'ouvre depuis là.
+3. Autorise **Deck** dans **Réglages Système → Confidentialité et sécurité** :
+
+   | Réglage | À quoi il sert |
+   |---|---|
+   | **Surveillance de l'entrée** | **Indispensable.** Lire les touches et les potentiomètres du deck (`IOHIDManager`). Sans lui, le deck apparaît connecté mais touches et potentiomètres ne font rien. |
+   | **Enregistrement de l'écran et de l'audio du système** → **Audio du système uniquement** | Le mode **Applications** des potentiomètres (volume par appli, macOS 14.2+). macOS le demande la première fois que tu tournes un tel potentiomètre. |
+   | **Accessibilité** | L'action **Raccourci clavier** des touches (`CGEventPost`). |
+
+   macOS ne demande chaque autorisation qu'une fois. Si **Deck** manque dans une liste (demande refusée, entrée supprimée…), clique sur **+** sous la liste, tape **⌘⇧G**, saisis `/Applications/Deck.app` et active-le — ou glisse **Deck** depuis le Finder dans la liste. Deck prend l'autorisation en compte tout seul, sans redémarrer.
+4. **Après chaque mise à jour de Deck** : Deck est signé *ad hoc* (sans compte Apple Developer payant), donc macOS lie chaque autorisation à la version exacte et cesse en silence de l'appliquer quand l'appli change. Symptôme : le deck est détecté, mais touches et potentiomètres ne font rien (ou le volume par appli signale une autorisation manquante). Solution : dans chaque liste ci-dessus, sélectionne **Deck**, retire-le avec **−**, puis rajoute-le avec **+**.
+5. **En venant d'une version précédente de Deck** : refais **Appareil → Configurer le deck…**, **étape 1 comprise**. Les touches envoient désormais `Ctrl+Maj+F13–F24` : les anciens `F14`/`F15` seuls changent la luminosité de l'écran du Mac avant que Deck ne les voie. (Les anciens codes restent reconnus, rien ne casse en attendant.)
+6. **Firmware maison** : détecté sous macOS comme sous Windows (page **Appareil** : *Firmware du deck v1.5 détecté*). macOS n'envoie pas la requête HID `SET_IDLE` que la pile USB du deck attend avant de répondre, donc Deck l'envoie lui-même.
+7. **Volume par appli** (mode *Applications* des potentiomètres) : liste les applis avec une icône dans le Dock qui ont joué du son ces 10 dernières minutes (le processus audio d'un navigateur compte comme le navigateur). macOS n'a pas d'API de volume par appli : sous 100 %, Deck coupe la sortie propre de l'appli via une *prise audio* Core Audio (« process tap ») et la rejoue au volume choisi sur la sortie par défaut ; revenu à 100 %, la prise est retirée et le son reprend son chemin normal.
+8. *(Optionnel)* Installe `SwitchAudioSource` (`brew install switchaudio-osx`) pour basculer entre plusieurs sorties audio au clic d'un potentiomètre. Le volume et le muet de la sortie fonctionnent nativement (CoreAudio).
+9. Fichier de configuration : **`~/Library/Application Support/deck/config.toml`**.
+10. **Outil de debug** (`deck-debug-macos-arm64`, facultatif) : un simple exécutable. Rends-le lançable et démarre-le depuis le **Terminal** :
+    ```bash
+    xattr -d com.apple.quarantine deck-debug-macos-arm64
+    chmod +x deck-debug-macos-arm64
+    ./deck-debug-macos-arm64
+    ```
+    Lancé depuis le Terminal, il utilise les autorisations du **Terminal** : autorise **Terminal** dans **Surveillance de l'entrée** pour y voir les touches du deck.
 
 ### Première configuration du deck (tous OS)
 1. Ouvre **Appareil → Configurer le deck…** :
-   - **Étape 1** : écrit les codes neutres `F13–F24` dans la mémoire du deck (à faire une seule fois).
+   - **Étape 1** : écrit les codes neutres (`Ctrl+Maj+F13–F24`, `Ctrl+Alt+Maj+F13–F18`) dans la mémoire du deck (une fois, puis à nouveau après une mise à jour depuis une version précédente de Deck).
    - **Étape 2** : te demande d'actionner chaque touche et chaque potentiomètre pour associer leur position physique.
 2. Fermer la fenêtre (`[X]`) quitte complètement le processus graphique et laisse uniquement l'icône légère en zone de notification ; choisis **Quitter** dans le menu de l'icône pour tout arrêter.
 
@@ -363,7 +381,7 @@ Nécessite une chaîne **Rust stable** (`1.80+`) :
   cargo test --workspace
   ```
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) compile et teste automatiquement les versions **Windows**, **Linux** et **macOS** à chaque push, et publie les trois binaires dans une *Release* GitHub lors du push d'un tag `vX.Y.Z`.
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) compile et teste automatiquement les versions **Windows**, **Linux** et **macOS** à chaque push, et publie les binaires (macOS : `Deck.app` dans un `.dmg`, créé par [`tools/macos_bundle.sh`](tools/macos_bundle.sh)) dans une *Release* GitHub lors du push d'un tag `vX.Y.Z`.
 
 ---
 
@@ -371,7 +389,7 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) co
 
 - `deck-tool.bat` / `deck-tool.sh` / `hardware/deck_tool.py` — Assistant interactif bilingue tout-en-un (UBOOT, sauvegarde, génération `.key`, compilation, flash et restauration d'origine) pour Windows, Linux et macOS.
 - `crates/deck-core` — Détection USB HID multi-plateforme (`hidapi`), protocole de programmation (`03 FE …`), écoute clavier bas niveau sans surcharge (`Win32 RawInput` / Linux `evdev` / macOS `IOHIDManager`), décodage des 18 entrées, commandes du firmware maison (`03 FA …`).
-- `crates/deck-app` — Démon léger en zone de notification (`daemon.rs`), IPC (`Named Pipe` sous Windows / `UnixStream` sous Linux & macOS), contrôle audio système (`Core Audio` / `pactl` / `osascript`), boîte à sons `rodio` (`sound.rs`), overlay click-through (`overlay.rs`) et fenêtre de réglages `egui` lancée à la demande (`ui/`).
+- `crates/deck-app` — Démon léger en zone de notification (`daemon.rs`), IPC (`Named Pipe` sous Windows / `UnixStream` sous Linux & macOS), contrôle audio système (`Core Audio` / `pactl` / CoreAudio avec prises audio par appli dans `mac_audio.rs` sous macOS), boîte à sons `rodio` (`sound.rs`), overlay click-through (`overlay.rs`) et fenêtre de réglages `egui` lancée à la demande (`ui/`).
 - `crates/deck-debug` — Outil graphique de diagnostic (journal brut HID/entrées, apprentissage, test de paquets).
 - `hardware/99-deck-1189-8840.rules` — Règle `udev` Linux autorisant l'accès `hidraw` & `evdev` sans `root` pour le deck `1189:8840`.
 - `hardware/usbkey` — Sketch Arduino ESP32 et script d'entrée en mode `UBOOT` ([FR](hardware/usbkey/LISEZMOI.md) · [EN](hardware/usbkey/README.md)).

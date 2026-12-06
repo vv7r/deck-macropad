@@ -3,6 +3,12 @@ name = "deck-core"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+build = "build.rs"
+
+[build-dependencies]
+# Compiles src/macos_usb.c on macOS only (nothing is built on Windows and Linux).
+# Compile src/macos_usb.c sous macOS uniquement (rien n'est compilé sous Windows et Linux).
+cc = "1"
 
 [dependencies]
 anyhow.workspace = true

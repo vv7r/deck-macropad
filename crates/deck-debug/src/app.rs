@@ -100,6 +100,25 @@ pub struct DebugApp {
 
 const LOG_CAP: usize = 3000;
 
+/// Run a hidapi call that lists devices away from the UI thread on macOS. There hidapi runs the calling
+/// thread's run loop while enumerating, which re-enters winit when done from the UI thread ("tried to
+/// handle event while another event is currently being handled" at start-up). Elsewhere it runs in place.
+///
+/// Exécute un appel hidapi qui liste les périphériques hors du fil de l'interface sous macOS. Là, hidapi
+/// fait tourner la boucle d'événements du fil appelant pendant l'énumération, ce qui rappelle winit en plein
+/// traitement depuis le fil de l'interface (« tried to handle event while another event is currently being
+/// handled » au démarrage). Ailleurs, l'appel se fait sur place.
+fn off_ui_thread<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    #[cfg(target_os = "macos")]
+    {
+        std::thread::scope(|s| s.spawn(f).join().expect("hidapi thread / fil hidapi"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        f()
+    }
+}
+
 impl DebugApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = cc.egui_ctx.clone();
@@ -107,7 +126,7 @@ impl DebugApp {
             Ok((l, rx)) => (Some(l), Some(rx), None),
             Err(e) => (None, None, Some(e.to_string())),
         };
-        let (api, api_error) = match device::new_api() {
+        let (api, api_error) = match off_ui_thread(device::new_api) {
             Ok(a) => (Some(a), None),
             Err(e) => (None, Some(e.to_string())),
         };
@@ -154,7 +173,7 @@ impl DebugApp {
     pub fn rescan(&mut self) {
         self.rescan_at = None;
         let Some(api) = self.api.as_mut() else { return };
-        match device::enumerate(api) {
+        match off_ui_thread(|| device::enumerate(api)) {
             Ok(c) => {
                 self.collections = c;
                 self.scan_error = None;

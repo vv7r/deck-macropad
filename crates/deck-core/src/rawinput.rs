@@ -841,12 +841,15 @@ mod imp {
     };
     use core_foundation_sys::number::{kCFNumberSInt32Type, CFNumberCreate};
     use core_foundation_sys::runloop::{
-        kCFRunLoopDefaultMode, CFRunLoopGetCurrent, CFRunLoopRef, CFRunLoopRun, CFRunLoopStop,
+        kCFRunLoopBeforeWaiting, kCFRunLoopDefaultMode, CFRunLoopActivity, CFRunLoopAddObserver,
+        CFRunLoopGetCurrent, CFRunLoopObserverContext, CFRunLoopObserverCreate, CFRunLoopObserverInvalidate,
+        CFRunLoopObserverRef, CFRunLoopRef, CFRunLoopRun, CFRunLoopStop,
     };
     use core_foundation_sys::string::CFStringCreateWithCString;
     use crossbeam_channel::Sender;
+    use std::cell::RefCell;
     use std::ffi::c_void;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
 
     type IOHIDManagerRef = *mut c_void;
@@ -883,18 +886,32 @@ mod imp {
         fn IOHIDManagerClose(manager: IOHIDManagerRef, options: u32) -> IOReturn;
         fn IOHIDValueGetElement(value: IOHIDValueRef) -> IOHIDElementRef;
         fn IOHIDValueGetIntegerValue(value: IOHIDValueRef) -> CFIndex;
+        fn IOHIDValueGetTimeStamp(value: IOHIDValueRef) -> u64;
         fn IOHIDElementGetUsagePage(element: IOHIDElementRef) -> u32;
         fn IOHIDElementGetUsage(element: IOHIDElementRef) -> u32;
         fn IOHIDElementGetDevice(element: IOHIDElementRef) -> IOHIDDeviceRef;
+        fn IOHIDCheckAccess(request: u32) -> u32;
+        fn IOHIDRequestAccess(request: u32) -> bool;
     }
+
+    /// `kIOHIDRequestTypeListenEvent` (Input Monitoring) / `kIOHIDAccessTypeGranted`.
+    const LISTEN_EVENT: u32 = 1;
+    const ACCESS_GRANTED: u32 = 0;
 
     struct Ctx {
         tx: Sender<InputMessage>,
         wake: Box<dyn Fn() + Send>,
+        /// Values of the report being delivered, sent in [`on_run_loop_idle`] once the whole report is in.
+        /// Only touched on the listener's run loop thread.
+        ///
+        /// Valeurs du rapport en cours de livraison, envoyées dans [`on_run_loop_idle`] une fois le rapport
+        /// complet. Utilisé uniquement sur le thread de la boucle d'événements de l'écouteur.
+        pending: RefCell<Vec<(u64, RawEvent)>>,
     }
 
     pub struct RawInputListener {
         rl: Arc<AtomicUsize>,
+        stop: Arc<AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -910,10 +927,12 @@ mod imp {
             let (tx, rx) = crossbeam_channel::unbounded();
             let rl = Arc::new(AtomicUsize::new(0));
             let rl2 = rl.clone();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop2 = stop.clone();
             let thread = std::thread::Builder::new()
                 .name("deck-iohid".into())
-                .spawn(move || run_macos(tx, Box::new(wake), rl2))?;
-            Ok((Self { rl, thread: Some(thread) }, rx))
+                .spawn(move || run_macos(tx, Box::new(wake), rl2, stop2))?;
+            Ok((Self { rl, stop, thread: Some(thread) }, rx))
         }
 
         pub fn reregister(&self) {}
@@ -922,6 +941,7 @@ mod imp {
 
     impl Drop for RawInputListener {
         fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
             let p = self.rl.load(Ordering::SeqCst);
             if p != 0 {
                 unsafe { CFRunLoopStop(p as CFRunLoopRef) };
@@ -940,7 +960,39 @@ mod imp {
         CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &v as *const _ as *const c_void) as CFTypeRef
     }
 
-    fn run_macos(tx: Sender<InputMessage>, wake: Box<dyn Fn() + Send>, rl_out: Arc<AtomicUsize>) {
+    /// Input Monitoring: ask macOS once (shows its prompt and adds Deck to the list), then wait until the
+    /// user allows it, so the app works without being restarted. `false` = stopped while waiting.
+    ///
+    /// Surveillance de l'entrée : demande une fois à macOS (affiche sa fenêtre et ajoute Deck à la liste), puis
+    /// attend que l'utilisateur l'autorise, pour que l'appli fonctionne sans redémarrer. `false` = arrêt pendant l'attente.
+    fn wait_for_input_monitoring(tx: &Sender<InputMessage>, wake: &dyn Fn(), stop: &AtomicBool) -> bool {
+        unsafe {
+            if IOHIDCheckAccess(LISTEN_EVENT) == ACCESS_GRANTED || IOHIDRequestAccess(LISTEN_EVENT) {
+                return true;
+            }
+        }
+        let _ = tx.send(InputMessage::Error(crate::tr!(
+            "Autorise Deck dans Réglages Système → Confidentialité et sécurité → Surveillance de l'entrée (Deck reprend tout seul ensuite).",
+            "Allow Deck in System Settings → Privacy & Security → Input Monitoring (Deck resumes by itself afterwards)."
+        ).into()));
+        wake();
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if unsafe { IOHIDCheckAccess(LISTEN_EVENT) } == ACCESS_GRANTED {
+                // The deck can now be opened: let the app look at it again (firmware, keys).
+                // Le deck peut maintenant être ouvert : l'appli le réexamine (firmware, touches).
+                let _ = tx.send(InputMessage::DeviceChanged { arrived: true });
+                wake();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn run_macos(tx: Sender<InputMessage>, wake: Box<dyn Fn() + Send>, rl_out: Arc<AtomicUsize>, stop: Arc<AtomicBool>) {
+        if !wait_for_input_monitoring(&tx, &*wake, &stop) {
+            return;
+        }
         unsafe {
             let mgr = IOHIDManagerCreate(kCFAllocatorDefault, 0);
             if mgr.is_null() {
@@ -969,7 +1021,7 @@ mod imp {
             CFRelease(v_vid);
             CFRelease(v_pid);
 
-            let ctx = Box::into_raw(Box::new(Ctx { tx, wake }));
+            let ctx = Box::into_raw(Box::new(Ctx { tx, wake, pending: RefCell::new(Vec::new()) }));
             IOHIDManagerRegisterInputValueCallback(mgr, on_value, ctx as *mut c_void);
             IOHIDManagerRegisterDeviceMatchingCallback(mgr, on_attach, ctx as *mut c_void);
             IOHIDManagerRegisterDeviceRemovalCallback(mgr, on_remove, ctx as *mut c_void);
@@ -977,6 +1029,24 @@ mod imp {
             let rl = CFRunLoopGetCurrent();
             rl_out.store(rl as usize, Ordering::SeqCst);
             IOHIDManagerScheduleWithRunLoop(mgr, rl, kCFRunLoopDefaultMode as CFTypeRef);
+            let mut obs_ctx = CFRunLoopObserverContext {
+                version: 0,
+                info: ctx as *mut c_void,
+                retain: None,
+                release: None,
+                copyDescription: None,
+            };
+            let observer = CFRunLoopObserverCreate(
+                kCFAllocatorDefault,
+                kCFRunLoopBeforeWaiting,
+                1,
+                0,
+                on_run_loop_idle,
+                &mut obs_ctx,
+            );
+            if !observer.is_null() {
+                CFRunLoopAddObserver(rl, observer, kCFRunLoopDefaultMode);
+            }
             let rc = IOHIDManagerOpen(mgr, 0);
             if rc != 0 {
                 let c = &*ctx;
@@ -989,6 +1059,10 @@ mod imp {
                 CFRunLoopRun();
             }
             rl_out.store(0, Ordering::SeqCst);
+            if !observer.is_null() {
+                CFRunLoopObserverInvalidate(observer);
+                CFRelease(observer as CFTypeRef);
+            }
             IOHIDManagerClose(mgr, 0);
             CFRelease(mgr as CFTypeRef);
             drop(Box::from_raw(ctx));
@@ -1061,9 +1135,58 @@ mod imp {
                 _ => return,
             };
             let c = &*(ctx as *const Ctx);
-            let _ = c.tx.send(InputMessage::Event(ev));
-            (c.wake)();
+            // Values of one report share its timestamp / Les valeurs d'un même rapport partagent son horodatage.
+            c.pending.borrow_mut().push((IOHIDValueGetTimeStamp(val), ev));
         }
+    }
+
+    /// Where an event goes within one report: modifier presses first, modifier releases last.
+    ///
+    /// Place d'un événement dans un rapport : appuis de modificateurs d'abord, relâchements en dernier.
+    fn report_rank(ev: &RawEvent) -> u8 {
+        match ev.payload {
+            RawPayload::Keyboard { make_code: 0xE0..=0xE7, down: true, .. } => 0,
+            RawPayload::Keyboard { make_code: 0xE0..=0xE7, down: false, .. } => 2,
+            _ => 1,
+        }
+    }
+
+    /// Runs once the run loop has delivered everything pending (so each report is complete) and before it
+    /// sleeps. IOHIDManager hands out a report's values in its own order, often the key before its
+    /// modifiers (`01 07 00 68`: F13, then Alt, Shift, Ctrl): the decoder would then see a bare F13 and
+    /// mistake a knob (Ctrl+Alt+Shift+F13) for a key. Windows sends the modifiers first; do the same here.
+    ///
+    /// S'exécute une fois que la boucle d'événements a livré tout ce qui était en attente (chaque rapport est
+    /// donc complet) et avant qu'elle s'endorme. IOHIDManager livre les valeurs d'un rapport dans son propre
+    /// ordre, souvent la touche avant ses modificateurs (`01 07 00 68` : F13, puis Alt, Maj, Ctrl) : le
+    /// décodeur verrait alors F13 seul et confondrait un potentiomètre (Ctrl+Alt+Maj+F13) avec une touche.
+    /// Windows envoie les modificateurs d'abord ; on fait de même ici.
+    extern "C" fn on_run_loop_idle(_observer: CFRunLoopObserverRef, _activity: CFRunLoopActivity, info: *mut c_void) {
+        let c = unsafe { &*(info as *const Ctx) };
+        let pending = std::mem::take(&mut *c.pending.borrow_mut());
+        if pending.is_empty() {
+            return;
+        }
+        // Number the reports in arrival order, then reorder within each one only (stable sort: the rest
+        // keeps its order). / Numérote les rapports dans l'ordre d'arrivée, puis ne réordonne qu'à
+        // l'intérieur de chacun (tri stable : le reste garde son ordre).
+        let mut report = 0usize;
+        let mut prev = None;
+        let mut events: Vec<(usize, u8, RawEvent)> = pending
+            .into_iter()
+            .map(|(ts, ev)| {
+                if prev.is_some_and(|p| p != ts) {
+                    report += 1;
+                }
+                prev = Some(ts);
+                (report, report_rank(&ev), ev)
+            })
+            .collect();
+        events.sort_by_key(|&(r, rank, _)| (r, rank));
+        for (_, _, ev) in events {
+            let _ = c.tx.send(InputMessage::Event(ev));
+        }
+        (c.wake)();
     }
 
     fn hid_usage_to_vk(u: u16) -> Option<u16> {

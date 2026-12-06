@@ -63,8 +63,8 @@ pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
                 "Drag a key onto another one: their actions, names and colours are swapped."
             ),
             tr!(
-                "Le deck envoie F13–F24 pour les touches et Ctrl+Alt+Maj+F13–F18 pour les potentiomètres : l'appli les reconnaît dans n'importe quelle fenêtre.",
-                "The deck sends F13–F24 for the keys and Ctrl+Alt+Shift+F13–F18 for the knobs: the app recognises them in any window."
+                "Le deck envoie Ctrl+Maj+F13–F24 pour les touches et Ctrl+Alt+Maj+F13–F18 pour les potentiomètres, jamais une touche F seule (le système en réserve, comme F14/F15 pour la luminosité sur Mac) : l'appli les reconnaît dans n'importe quelle fenêtre.",
+                "The deck sends Ctrl+Shift+F13–F24 for the keys and Ctrl+Alt+Shift+F13–F18 for the knobs, never a bare F-key (the system reserves some, like F14/F15 for brightness on a Mac): the app recognises them in any window."
             ),
     ];
     let (w, h) = super::deck_card_size(app, ui.available_width() - 36.0);

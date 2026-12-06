@@ -1,12 +1,14 @@
 //! Cross-platform audio session & output volume controller:
 //! - **Windows**: Core Audio COM (`IMMDeviceEnumerator`, `ISimpleAudioVolume`, `IPolicyConfig`).
 //! - **Linux**: PulseAudio / PipeWire (`pactl` sinks & sink-inputs, including default sink switching).
-//! - **macOS**: AppleScript CoreAudio volume/mute + `SwitchAudioSource` when installed.
+//! - **macOS**: native CoreAudio volume/mute (AppleScript as a fallback), per-app volume through process taps
+//!   (`mac_audio`), `SwitchAudioSource` when installed.
 //!
 //! Contrôleur multiplateforme du volume des sessions et des sorties audio :
 //! - **Windows** : COM Core Audio (`IMMDeviceEnumerator`, `ISimpleAudioVolume`, `IPolicyConfig`).
 //! - **Linux** : PulseAudio / PipeWire (`pactl` sinks et sink-inputs, y compris le changement de sortie par défaut).
-//! - **macOS** : volume/muet CoreAudio via AppleScript + `SwitchAudioSource` lorsqu'il est installé.
+//! - **macOS** : volume/muet CoreAudio natif (AppleScript en secours), volume par appli via les prises audio
+//!   (`mac_audio`), `SwitchAudioSource` lorsqu'il est installé.
 
 use anyhow::Result;
 
@@ -569,6 +571,11 @@ mod imp {
     }
 
     pub fn default_output_id() -> Result<String> {
+        // Same name as SwitchAudioSource prints, without starting a process (called on every knob notch).
+        // Même nom que celui affiché par SwitchAudioSource, sans lancer de processus (appelé à chaque cran).
+        if let Some(name) = ca::default_name() {
+            return Ok(name);
+        }
         if let Ok(out) = Command::new("SwitchAudioSource").args(["-c", "-t", "output"]).output() {
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -605,16 +612,26 @@ mod imp {
     }
 
     pub fn list_apps() -> Result<Vec<AppSession>> {
-        Ok(Vec::new())
+        Ok(mac_audio::apps())
     }
 
     pub fn apps_with_volumes(_exclude_exe: Option<&str>) -> Result<(Vec<AppSession>, Vec<(String, VolumeState)>)> {
-        Ok((Vec::new(), Vec::new()))
+        let apps = mac_audio::apps();
+        let vols = apps.iter().filter_map(|a| Some((a.exe.clone(), mac_audio::app_volume(&a.exe)?))).collect();
+        Ok((apps, vols))
     }
+
+    use crate::mac_audio::{self, ca};
 
     pub fn change_volume(kind: &TargetKind, f: impl Fn(VolumeState) -> VolumeState) -> Result<Option<VolumeState>> {
         match kind {
-            TargetKind::App { .. } => Ok(None),
+            TargetKind::App { exe, .. } => {
+                let Some(cur) = mac_audio::app_volume(exe) else { return Ok(None) };
+                if f(cur) == cur {
+                    return Ok(Some(cur)); // just reading / simple lecture
+                }
+                mac_audio::set_app_volume(exe, f)
+            }
             TargetKind::DefaultOutput | TargetKind::Output { .. } => {
                 if let TargetKind::Output { id, .. } = kind {
                     if id != "default" {
@@ -623,6 +640,20 @@ mod imp {
                             return Ok(None);
                         }
                     }
+                }
+                if let Some((dev, level, muted)) = ca::read() {
+                    let cur = VolumeState { level, muted };
+                    let new = f(cur);
+                    if (new.level - cur.level).abs() > 0.0005 && !ca::set_level(dev, new.level) {
+                        // Device refused (e.g. no software volume): ask AppleScript for the same value.
+                        // Le périphérique a refusé (par ex. pas de volume logiciel) : même valeur via AppleScript.
+                        let v = (new.level.clamp(0.0, 1.0) * 100.0).round() as i32;
+                        let _ = osascript(&format!("set volume output volume {v}"));
+                    }
+                    if new.muted != cur.muted && !ca::set_muted(dev, new.muted) {
+                        let _ = osascript(&format!("set volume output muted {}", new.muted));
+                    }
+                    return Ok(Some(new));
                 }
                 let raw = osascript("set s to get volume settings\nreturn (output volume of s as string) & \",\" & (output muted of s as string)")?;
                 let mut parts = raw.split(',');

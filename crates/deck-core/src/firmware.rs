@@ -10,10 +10,8 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use hidapi::{HidApi, HidDevice};
-
-use crate::device::{DECK_PID, DECK_VID, PROGRAM_INTERFACE};
 
 /// LEDs driven by the firmware (12 keys + spare). LED `i` is the key whose protocol id is `i + 1`.
 ///
@@ -206,15 +204,8 @@ pub struct Link {
 
 impl Link {
     pub fn open(api: &HidApi) -> Result<Link> {
-        let info = api
-            .device_list()
-            .find(|d| d.vendor_id() == DECK_VID && d.product_id() == DECK_PID && d.interface_number() == PROGRAM_INTERFACE)
-            .ok_or_else(|| {
-                anyhow!(crate::tr!(
-                    "interface de programmation (MI_00) introuvable : deck débranché ?",
-                    "programming interface (MI_00) not found: is the deck unplugged?"
-                ))
-            })?;
+        let info = crate::device::find_program_interface(api)?;
+        crate::device::enable_program_replies(info);
         let dev = info.open_device(api).context(crate::tr!("ouverture de l'interface de programmation", "opening the programming interface"))?;
         Ok(Link { dev })
     }

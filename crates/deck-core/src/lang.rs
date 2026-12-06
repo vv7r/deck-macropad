@@ -32,6 +32,14 @@ pub fn system_is_french() -> bool {
         let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
         id & 0x3FF == 0x0C
     }
+    #[cfg(target_os = "macos")]
+    {
+        // Apps opened from the Finder get no LANG: read the user's preferred languages ("fr-FR", "en-US"…).
+        // Les applis ouvertes depuis le Finder n'ont pas de LANG : on lit les langues préférées de l'utilisateur.
+        if let Some(first) = mac_preferred_language() {
+            return first.to_ascii_lowercase().starts_with("fr");
+        }
+    }
     #[cfg(not(windows))]
     {
         for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
@@ -43,6 +51,33 @@ pub fn system_is_french() -> bool {
             }
         }
         false
+    }
+}
+
+/// First language of System Settings → General → Language & Region, e.g. "fr-FR".
+///
+/// Première langue de Réglages Système → Général → Langue et région, par ex. « fr-FR ».
+#[cfg(target_os = "macos")]
+fn mac_preferred_language() -> Option<String> {
+    use core_foundation_sys::array::{CFArrayGetCount, CFArrayGetValueAtIndex};
+    use core_foundation_sys::base::CFRelease;
+    use core_foundation_sys::locale::CFLocaleCopyPreferredLanguages;
+    use core_foundation_sys::string::{kCFStringEncodingUTF8, CFStringGetCString, CFStringRef};
+    unsafe {
+        let langs = CFLocaleCopyPreferredLanguages();
+        if langs.is_null() {
+            return None;
+        }
+        let mut out = None;
+        if CFArrayGetCount(langs) > 0 {
+            let s = CFArrayGetValueAtIndex(langs, 0) as CFStringRef;
+            let mut buf = [0 as std::os::raw::c_char; 64];
+            if !s.is_null() && CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as _, kCFStringEncodingUTF8) != 0 {
+                out = Some(std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned());
+            }
+        }
+        CFRelease(langs as _);
+        out
     }
 }
 

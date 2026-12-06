@@ -851,6 +851,9 @@ mod imp {
                     cfg,
                     shown_at: Instant::now(),
                     sock,
+                    placed: false,
+                    place_frames: 0,
+                    drawn: false,
                 }))
             }),
         )
@@ -861,6 +864,53 @@ mod imp {
         cfg: OverlayConfig,
         shown_at: Instant,
         sock: Option<UnixDatagram>,
+        /// Window moved to its anchor for the current settings.
+        ///
+        /// Fenêtre déplacée vers son ancrage pour les réglages actuels.
+        placed: bool,
+        /// Frames spent waiting for the monitor size before drawing anyway.
+        ///
+        /// Images passées à attendre la taille de l'écran avant de dessiner malgré tout.
+        place_frames: u8,
+        /// The banner has been drawn at least once (after that, moving it never skips a frame).
+        ///
+        /// Le bandeau a été dessiné au moins une fois (ensuite, le déplacer ne saute jamais d'image).
+        drawn: bool,
+    }
+
+    impl OsdApp {
+        /// Move the window to its anchor (same rule as the Windows overlay: margins from the screen edges,
+        /// then the anchor's fraction of the remaining space). Coordinates are relative to the main
+        /// screen, so "screen of the active window" is not followed here. Wayland ignores window positions.
+        ///
+        /// Déplace la fenêtre vers son ancrage (même règle que le bandeau Windows : marges depuis les bords
+        /// de l'écran, puis la fraction de l'ancrage dans l'espace restant). Les coordonnées sont relatives à
+        /// l'écran principal : « écran de la fenêtre active » n'est pas suivi ici. Wayland ignore la
+        /// position des fenêtres.
+        fn place(&mut self, ctx: &egui::Context) -> bool {
+            if self.placed {
+                return true;
+            }
+            let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
+                self.place_frames += 1;
+                // No monitor size after a few frames: draw where the system put the window.
+                // Pas de taille d'écran après quelques images : on dessine là où le système a mis la fenêtre.
+                self.placed = self.place_frames > 3;
+                return self.placed;
+            };
+            let s = self.cfg.scale;
+            let size = Vec2::new((300.0 * s).round(), (56.0 * s).round());
+            let margin = Vec2::new(self.cfg.margin_x as f32 * s, self.cfg.margin_y as f32 * s);
+            let free = (monitor - size - 2.0 * margin).max(Vec2::ZERO);
+            let (fx, fy) = self.cfg.anchor.fractions();
+            let pos = Pos2::new(margin.x + free.x * fx, margin.y + free.y * fy);
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+            self.placed = true;
+            // First time only: skip drawing this frame so the banner never shows up at the system's spot.
+            // Première fois seulement : on ne dessine pas cette image, pour que le bandeau n'apparaisse
+            // jamais à l'endroit choisi par le système.
+            self.drawn
+        }
     }
 
     impl eframe::App for OsdApp {
@@ -875,14 +925,33 @@ mod imp {
                 while let Ok(n) = sock.recv(&mut buf) {
                     let mut sl = &buf[..n];
                     if let Some((c, cfg)) = <(OverlayContent, OverlayConfig)>::dec(&mut sl) {
+                        // Resize / move only when the settings ask for it: doing it on every volume step
+                        // made the banner flicker.
+                        // Redimensionner / déplacer seulement si les réglages le demandent : le faire à
+                        // chaque cran de volume faisait clignoter le bandeau.
+                        let resized = cfg.scale != self.cfg.scale;
+                        let moved = resized
+                            || cfg.anchor != self.cfg.anchor
+                            || cfg.margin_x != self.cfg.margin_x
+                            || cfg.margin_y != self.cfg.margin_y;
                         self.content = c;
                         self.cfg = cfg;
                         self.shown_at = Instant::now();
-                        let nw = (300.0 * self.cfg.scale).round();
-                        let nh = (56.0 * self.cfg.scale).round();
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(nw, nh)));
+                        if resized {
+                            let nw = (300.0 * self.cfg.scale).round();
+                            let nh = (56.0 * self.cfg.scale).round();
+                            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(nw, nh)));
+                        }
+                        if moved {
+                            self.placed = false;
+                            self.place_frames = 0;
+                        }
                     }
                 }
+            }
+            if !self.place(&ctx) {
+                ctx.request_repaint_after(Duration::from_millis(16));
+                return;
             }
 
             let hold = Duration::from_millis(self.cfg.duration_ms as u64);
@@ -899,6 +968,7 @@ mod imp {
                 self.cfg.opacity * (1.0 - (el - hold).as_secs_f32() / fade.as_secs_f32()).clamp(0.0, 1.0)
             };
 
+            self.drawn = true;
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {

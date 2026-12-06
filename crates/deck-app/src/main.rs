@@ -27,6 +27,8 @@ mod daemon;
 mod engine;
 mod ipc;
 mod launch;
+#[cfg(target_os = "macos")]
+mod mac_audio;
 mod overlay;
 mod shortcut;
 mod sound;

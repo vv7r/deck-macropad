@@ -766,7 +766,7 @@ pub struct Config {
     pub led: LedConfig,
     #[serde(default)]
     pub ui: UiConfig,
-    /// How deck reports map to controls. Default: the F13–F24 mapping written by the app.
+    /// How deck reports map to controls. Default: the codes written by the app (`mapping::code_of`).
     #[serde(default = "default_mapping")]
     pub mapping: Vec<MappingEntry>,
 }
@@ -775,7 +775,9 @@ fn default_mapping() -> Vec<MappingEntry> {
     let m = Mapping::debug_preset();
     let mut v: Vec<MappingEntry> =
         m.map.into_iter().map(|(signature, control)| MappingEntry { control, signature }).collect();
-    v.sort_by_key(|e| e.control);
+    // Current code first for each control, then the former alias: a stable file and display order.
+    // Code actuel d'abord pour chaque contrôle, puis l'ancien alias : ordre stable du fichier et de l'affichage.
+    v.sort_by_key(|e| (e.control, e.signature != deck_core::mapping::current_signature(e.control)));
     v
 }
 
@@ -1132,7 +1134,7 @@ mod tests {
         let text = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(c, back);
-        assert_eq!(back.mapping().map.len(), 18);
+        assert_eq!(back.mapping().map.len(), 30); // 18 codes + 12 former bare F13..F24 / 18 codes + 12 anciens F13..F24 seuls
     }
 
     #[test]

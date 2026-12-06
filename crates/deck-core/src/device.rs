@@ -261,21 +261,66 @@ pub struct WriteLog {
     pub lines: Vec<String>,
 }
 
+/// The deck's programming interface (MI_00). macOS does not always report USB interface numbers:
+/// fall back on the vendor-defined collection (usage page 0xFF00 and up).
+///
+/// Interface de programmation du deck (MI_00). macOS ne fournit pas toujours le numéro d'interface USB :
+/// repli sur la collection propre au constructeur (usage page 0xFF00 et au-delà).
+pub fn find_program_interface(api: &HidApi) -> Result<&hidapi::DeviceInfo> {
+    let deck = || api.device_list().filter(|d| d.vendor_id() == DECK_VID && d.product_id() == DECK_PID);
+    deck()
+        .find(|d| d.interface_number() == PROGRAM_INTERFACE)
+        .or_else(|| deck().find(|d| d.usage_page() >= 0xFF00))
+        .ok_or_else(|| {
+            anyhow!(crate::tr!(
+                "interface de programmation (MI_00) introuvable : deck débranché ?",
+                "programming interface (MI_00) not found: is the deck unplugged?"
+            ))
+        })
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn deck_hid_set_idle(vid: u16, pid: u16, interface_number: u8) -> i32;
+}
+
+/// macOS: let the firmware answer on the programming interface. Its USB stack (JieLi custom_hid) only
+/// sends input reports after the host's HID SET_IDLE request, which Windows sends at enumeration but macOS
+/// does not for vendor interfaces: without it, commands arrive yet every answer (03 FA 20) is dropped and
+/// the custom firmware looks absent. Sent once per plug-in (the hidapi path changes when the deck is
+/// plugged again), since the firmware also resets the interface's endpoints on SET_IDLE. No-op elsewhere.
+///
+/// macOS : permet au firmware de répondre sur l'interface de programmation. Sa pile USB (JieLi custom_hid)
+/// n'envoie de rapports d'entrée qu'après la requête HID SET_IDLE de l'hôte, que Windows envoie à
+/// l'énumération mais que macOS n'envoie pas aux interfaces constructeur : sans elle, les commandes
+/// arrivent mais chaque réponse (03 FA 20) est perdue et le firmware perso semble absent. Envoyée une fois
+/// par branchement (le chemin hidapi change quand le deck est rebranché), car le firmware réinitialise
+/// aussi les endpoints de l'interface sur SET_IDLE. Sans effet ailleurs.
+#[cfg(target_os = "macos")]
+pub fn enable_program_replies(info: &DeviceInfo) {
+    use std::sync::Mutex;
+    static DONE_FOR: Mutex<Option<std::ffi::CString>> = Mutex::new(None);
+    let mut done = DONE_FOR.lock().unwrap_or_else(|e| e.into_inner());
+    if done.as_deref() == Some(info.path()) {
+        return;
+    }
+    let r = unsafe { deck_hid_set_idle(DECK_VID, DECK_PID, PROGRAM_INTERFACE as u8) };
+    if r > 0 {
+        log::info!("SET_IDLE envoyé à l'interface de programmation ({r} deck(s))");
+        *done = Some(info.path().to_owned());
+    } else {
+        log::warn!("SET_IDLE vers l'interface de programmation refusé : 0x{:08X}", r as u32);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn enable_program_replies(_info: &DeviceInfo) {}
+
 /// Open the programming collection and write packets in order.
 ///
 /// Ouvre la collection de programmation et écrit les paquets dans l'ordre.
 pub fn write_packets(api: &HidApi, packets: &[Packet], mode: WriteMode) -> Result<WriteLog> {
-    let target = api
-        .device_list()
-        .find(|d| {
-            d.vendor_id() == DECK_VID
-                && d.product_id() == DECK_PID
-                && d.interface_number() == PROGRAM_INTERFACE
-        })
-        .ok_or_else(|| anyhow!(crate::tr!(
-            "interface de programmation (MI_00) introuvable : deck débranché ?",
-            "programming interface (MI_00) not found: is the deck unplugged?"
-        )))?;
+    let target = find_program_interface(api)?;
     let path = target.path().to_string_lossy().into_owned();
     let caps = read_caps(&path).ok();
     let mode = resolve_mode(mode, caps.as_ref());

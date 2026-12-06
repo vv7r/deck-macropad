@@ -37,6 +37,17 @@ gtk.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys.workspace = true
+# NSApplication event loop for the menu bar icon (same versions as tray-icon).
+# Boucle d'événements NSApplication pour l'icône de la barre des menus (mêmes versions que tray-icon).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSDictionary", "NSObject", "NSRunLoop", "NSString", "NSUUID", "NSValue"] }
+# Per-app volume: Core Audio process taps (macOS 14.2+) and the TCC permission prompt.
+# Volume par appli : prises audio Core Audio (macOS 14.2+) et demande d'autorisation TCC.
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "objc2", "objc2-foundation", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFDictionary"] }
+block2 = "0.6"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

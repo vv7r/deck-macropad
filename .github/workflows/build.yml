@@ -32,7 +32,7 @@ jobs:
             bin_app: target/release/Deck
             bin_dbg: target/release/deck-debug
           - os: macos-latest
-            artifact_app: Deck-macos-arm64
+            artifact_app: Deck-macos-arm64.dmg
             artifact_dbg: deck-debug-macos-arm64
             bin_app: target/release/Deck
             bin_dbg: target/release/deck-debug
@@ -72,8 +72,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "${{ matrix.bin_app }}" "dist/${{ matrix.artifact_app }}"
+          # macOS: the app is shipped as Deck.app in a .dmg (next step) / macOS : l'appli est livrée en Deck.app dans un .dmg (étape suivante).
+          if ("${{ runner.os }}" -ne "macOS") { Copy-Item "${{ matrix.bin_app }}" "dist/${{ matrix.artifact_app }}" }
           Copy-Item "${{ matrix.bin_dbg }}" "dist/${{ matrix.artifact_dbg }}"
+
+      - name: macOS app bundle (.dmg)
+        if: runner.os == 'macOS'
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          sh tools/macos_bundle.sh "${{ matrix.bin_app }}" "$VERSION" "dist/${{ matrix.artifact_app }}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -97,12 +104,14 @@ jobs:
         run: |
           NOTES=$(cat << 'EOF'
           ### English
-          - **Deck-windows-x64.exe** (Windows), **Deck-linux-x64** (Linux), **Deck-macos-arm64** (macOS): lightweight controller (~3 MB RAM in tray, single portable binary).
+          - **Deck-windows-x64.exe** (Windows), **Deck-linux-x64** (Linux): lightweight controller (~3 MB RAM in tray, single portable binary).
+          - **Deck-macos-arm64.dmg** (macOS, Apple Silicon): open it and drag **Deck** into **Applications**. First launch: right-click Deck → **Open**, or **System Settings → Privacy & Security → Open Anyway** (the app is not notarized by Apple).
           - **deck-debug-***: optional HID / input diagnostic tool.
           - Linux users: install `hardware/99-deck-1189-8840.rules` into `/etc/udev/rules.d/` for non-root HID & input access.
 
           ### Français
-          - **Deck-windows-x64.exe** (Windows), **Deck-linux-x64** (Linux), **Deck-macos-arm64** (macOS) : contrôleur ultra-léger (~3 Mo de RAM en tâche de fond, binaire portable).
+          - **Deck-windows-x64.exe** (Windows), **Deck-linux-x64** (Linux) : contrôleur ultra-léger (~3 Mo de RAM en tâche de fond, binaire portable).
+          - **Deck-macos-arm64.dmg** (macOS, Apple Silicon) : ouvre-le et glisse **Deck** dans **Applications**. Premier lancement : clic droit sur Deck → **Ouvrir**, ou **Réglages Système → Confidentialité et sécurité → Ouvrir quand même** (l'appli n'est pas notariée par Apple).
           - **deck-debug-*** : outil de diagnostic HID / entrées (optionnel).
           - Utilisateurs Linux : copier `hardware/99-deck-1189-8840.rules` dans `/etc/udev/rules.d/` pour l'accès sans `sudo`.
           EOF
