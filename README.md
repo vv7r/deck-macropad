@@ -1,7 +1,7 @@
 # Deck
 
 <p align="center">
-  <a href="../../releases"><img alt="release v1.3.1" src="https://img.shields.io/badge/release-v1.3.1-007ec6"></a>
+  <a href="../../releases"><img alt="release v1.3.2" src="https://img.shields.io/badge/release-v1.3.2-007ec6"></a>
   <img alt="platform Windows | Linux x64 | macOS arm64" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-007ec6">
   <img alt="runtime none" src="https://img.shields.io/badge/runtime-none-2ea043">
   <img alt="built with Rust + egui" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-b7410e">

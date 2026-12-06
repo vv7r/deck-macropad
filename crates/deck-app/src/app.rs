@@ -93,6 +93,17 @@ pub struct DeckApp {
     sounds_cache_key: Option<(Vec<PathBuf>, usize)>,
 }
 
+/// The platform's command modifier as egui reports it: Command on macOS, Ctrl elsewhere.
+///
+/// Le modificateur de commande de la plateforme tel qu'egui le décrit : Commande sous macOS, Ctrl ailleurs.
+fn command_modifier() -> egui::Modifiers {
+    if cfg!(target_os = "macos") {
+        egui::Modifiers { mac_cmd: true, command: true, ..Default::default() }
+    } else {
+        egui::Modifiers { ctrl: true, command: true, ..Default::default() }
+    }
+}
+
 impl DeckApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = cc.egui_ctx.clone();
@@ -335,6 +346,22 @@ impl DeckApp {
                     }
                     false
                 }
+                // egui turns Cmd+C / X / V (Ctrl on Windows and Linux) into clipboard events and sends no
+                // key event for them: rebuild the shortcut, or ⌘C could never be recorded on a Mac.
+                // egui transforme Cmd+C / X / V (Ctrl sous Windows et Linux) en événements de presse-papiers
+                // sans événement de touche : on reconstruit le raccourci, sinon ⌘C ne pourrait jamais être
+                // enregistré sur Mac.
+                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => {
+                    if got.is_none() {
+                        let key = match e {
+                            egui::Event::Copy => egui::Key::C,
+                            egui::Event::Cut => egui::Key::X,
+                            _ => egui::Key::V,
+                        };
+                        got = Shortcut::from_egui(key, command_modifier());
+                    }
+                    false
+                }
                 egui::Event::Text(_) => false,
                 _ => true,
             });
@@ -488,5 +515,20 @@ impl eframe::App for DeckApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use deck_core::protocol::modifiers;
+
+    #[test]
+    fn clipboard_events_rebuild_the_command_shortcut() {
+        // ⌘C on a Mac, Ctrl+C elsewhere / ⌘C sur Mac, Ctrl+C ailleurs
+        let s = Shortcut::from_egui(egui::Key::C, command_modifier()).unwrap();
+        let expected = if cfg!(target_os = "macos") { modifiers::WIN } else { modifiers::CTRL };
+        assert_eq!(s.mods, expected);
+        assert_eq!(s.vk, b'C' as u16);
     }
 }

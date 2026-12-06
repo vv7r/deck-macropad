@@ -28,21 +28,20 @@ pub mod modifiers {
     pub const RALT: u8 = 0x40;
     pub const RWIN: u8 = 0x80;
 
+    /// Modifier names, as the platform's keyboards print them: Ctrl, Shift, Alt, Win on Windows and
+    /// Linux; Control, Option, Shift, Cmd on macOS, in Apple's order (⌃⌥⇧⌘), where Alt is Option and
+    /// Win is Command.
+    ///
+    /// Noms des modificateurs, tels qu'ils figurent sur les claviers de la plateforme : Ctrl, Shift, Alt,
+    /// Win sous Windows et Linux ; Control, Option, Shift, Cmd sous macOS, dans l'ordre d'Apple (⌃⌥⇧⌘),
+    /// où Alt est Option et Win est Commande.
     pub fn describe(m: u8) -> String {
-        let mut parts = Vec::new();
-        if m & (CTRL | RCTRL) != 0 {
-            parts.push("Ctrl");
-        }
-        if m & (SHIFT | RSHIFT) != 0 {
-            parts.push("Shift");
-        }
-        if m & (ALT | RALT) != 0 {
-            parts.push("Alt");
-        }
-        if m & (WIN | RWIN) != 0 {
-            parts.push("Win");
-        }
-        parts.join("+")
+        let ctrl = (m & (CTRL | RCTRL) != 0, if cfg!(target_os = "macos") { "Control" } else { "Ctrl" });
+        let shift = (m & (SHIFT | RSHIFT) != 0, "Shift");
+        let alt = (m & (ALT | RALT) != 0, if cfg!(target_os = "macos") { "Option" } else { "Alt" });
+        let win = (m & (WIN | RWIN) != 0, if cfg!(target_os = "macos") { "Cmd" } else { "Win" });
+        let order = if cfg!(target_os = "macos") { [ctrl, alt, shift, win] } else { [ctrl, shift, alt, win] };
+        order.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join("+")
     }
 }
 
@@ -263,6 +262,20 @@ mod tests {
 
     fn head(p: &Packet, n: usize) -> &[u8] {
         &p[..n]
+    }
+
+    #[test]
+    fn modifier_names_follow_the_platform() {
+        use modifiers::*;
+        let all = CTRL | SHIFT | ALT | WIN;
+        if cfg!(target_os = "macos") {
+            assert_eq!(describe(all), "Control+Option+Shift+Cmd");
+            assert_eq!(describe(WIN), "Cmd");
+        } else {
+            assert_eq!(describe(all), "Ctrl+Shift+Alt+Win");
+            assert_eq!(describe(WIN), "Win");
+        }
+        assert_eq!(describe(0), "");
     }
 
     #[test]
