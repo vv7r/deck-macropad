@@ -9,7 +9,7 @@
   <a href="LICENSE"><img alt="license MIT" src="https://img.shields.io/badge/license-MIT-007ec6"></a>
 </p>
 
-**English** · [Français](README.fr.md)
+**English** · [Français](README.fr.md) · [Changelog](CHANGELOG.md)
 
 Cross-platform desktop controller (**Windows**, **Linux**, **macOS**) and custom RGB firmware for the **1189:8840** USB macropad (12 keys, 2 clickable rotary encoders, per-key RGB LEDs). Replaces the vendor software with a single lightweight Rust executable, and optionally unlocks rich hardware per-key lighting effects on units powered by the **JieLi AC6321A (`BD19`)** microcontroller.
 

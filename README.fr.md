@@ -9,7 +9,7 @@
   <a href="LICENSE"><img alt="license MIT" src="https://img.shields.io/badge/license-MIT-007ec6"></a>
 </p>
 
-**Français** · [English](README.md)
+**Français** · [English](README.md) · [Journal des versions](CHANGELOG.md)
 
 Contrôleur de bureau multi-plateforme (**Windows**, **Linux**, **macOS**) et firmware RGB sur mesure pour le macropad USB **1189:8840** (12 touches, 2 potentiomètres cliquables, LED RGB par touche). Remplace le logiciel d'origine par un exécutable léger écrit en Rust, et débloque en option des effets lumineux matériels avancés par touche sur les modèles équipés de la puce **JieLi AC6321A (`BD19`)**.
 
