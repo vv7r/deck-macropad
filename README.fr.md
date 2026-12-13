@@ -22,6 +22,16 @@ Contrôleur de bureau multi-plateforme (**Windows**, **Linux**, **macOS**) et fi
 - **Empreinte minimale** : tourne en tâche de fond sous forme d'un démon ultra-léger dans la zone de notification (**~3 Mo de RAM privée sous Windows**, **0 % CPU au repos**, aucun contexte OpenGL/GPU chargé tant que la fenêtre est fermée) ; la fenêtre de réglages `egui` ne s'ouvre qu'à la demande et libère 100 % de sa mémoire dès qu'on la referme.
 - **Assistant interactif tout-en-un** : un seul script guidé (`deck-tool.bat` / `./deck-tool.sh`) rassemble l'entrée en mode `UBOOT`, la sauvegarde lecture seule, la génération du fichier `.key`, la compilation, le flash et la restauration d'usine.
 
+<p align="center">
+  <img src="docs/screenshots/dashboard.jpg" alt="Tableau de bord de Deck : deck en direct, volume de sortie, effet d'éclairage et profil" width="760">
+</p>
+
+| Touches | Potentiomètres | Éclairage |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/keys.jpg" alt="Page Touches : inspecteur d'action par touche" width="250"> | <img src="docs/screenshots/knobs.jpg" alt="Page Potentiomètres : volume par appli ou par sortie" width="250"> | <img src="docs/screenshots/lighting.jpg" alt="Page Éclairage : effets intégrés, effet à l'appui et aperçu en direct" width="250"> |
+
+*Captures de l'interface en anglais ; elle suit la langue du système (français ou anglais).*
+
 ---
 
 ## Sommaire

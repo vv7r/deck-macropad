@@ -28,6 +28,10 @@ windows-core = "0.62"
 
 [target.'cfg(not(windows))'.dependencies]
 eframe = { workspace = true, features = ["default_fonts"] }
+# Symbol fonts for the icons (⊞ ⚙ ℹ …), opt-in since egui 0.37; without them every icon showed as one
+# placeholder glyph. / Polices de symboles pour les icônes, optionnelles depuis egui 0.37 ; sans elles,
+# chaque icône s'affichait avec le même glyphe de remplacement.
+egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

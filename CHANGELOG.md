@@ -4,6 +4,24 @@ All notable changes to Deck, newest first. Format: [Keep a Changelog](https://ke
 
 Toutes les évolutions notables de Deck, de la plus récente à la plus ancienne. Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/). Chaque version est décrite en anglais, puis en français.
 
+## [Unreleased]
+
+### English
+#### Fixed
+- **macOS / Linux**: menu and button icons showed as one placeholder glyph (egui's symbol fonts are opt-in since 0.37); the few symbols no bundled font has were replaced.
+- Knobs page tip: "switches the system audio output" instead of "the Windows output".
+
+#### Added
+- README: screenshots of the app.
+
+### Français
+#### Corrigé
+- **macOS / Linux** : les icônes du menu et des boutons s'affichaient toutes avec le même glyphe de remplacement (les polices de symboles d'egui sont optionnelles depuis la 0.37) ; les quelques symboles absents de toutes les polices embarquées ont été remplacés.
+- Astuce de la page Potentiomètres : « bascule la sortie audio du système » au lieu de « la sortie Windows ».
+
+#### Ajouté
+- README : captures d'écran de l'appli.
+
 ## [1.3.2] — 2026-12-06
 
 ### English

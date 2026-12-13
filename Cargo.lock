@@ -624,6 +624,7 @@ dependencies = [
  "crossbeam-channel",
  "deck-core",
  "eframe",
+ "egui",
  "env_logger",
  "gtk",
  "libc",

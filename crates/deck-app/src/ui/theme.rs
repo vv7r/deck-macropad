@@ -79,34 +79,36 @@ pub mod icon {
 }
 
 #[cfg(not(windows))]
+// Every glyph exists in a font loaded by install_fonts (system UI font, Ubuntu, Noto Emoji or emoji-icon-font).
+// Chaque glyphe existe dans une police chargée par install_fonts (police système, Ubuntu, Noto Emoji ou emoji-icon-font).
 pub mod icon {
     pub const DASHBOARD: &str = "⊞";
     pub const SETTINGS: &str = "⚙";
     pub const INFO: &str = "ℹ";
-    pub const TILES: &str = "▦";
+    pub const TILES: &str = "🔢";
     pub const LIGHT: &str = "☀";
     pub const VOLUME: &str = "♪";
     pub const MONITOR: &str = "▣";
-    pub const DEVICES: &str = "◈";
-    pub const NONE: &str = "✕";
+    pub const DEVICES: &str = "🔌";
+    pub const NONE: &str = "✖";
     pub const KEYBOARD: &str = "⌨";
     pub const STOP: &str = "■";
     pub const PLAY: &str = "▶";
     pub const AUDIO: &str = "♫";
     pub const MUSIC: &str = "♫";
-    pub const EDIT: &str = "✎";
+    pub const EDIT: &str = "✏";
     pub const RECORD: &str = "●";
     pub const REFRESH: &str = "↻";
-    pub const VIEW: &str = "◉";
-    pub const APPS: &str = "▤";
+    pub const VIEW: &str = "👁";
+    pub const APPS: &str = "🖥";
     pub const SPEAKERS: &str = "🔊";
     pub const POWER: &str = "⏻";
     pub const LAUNCH: &str = "↗";
-    pub const PROFILE: &str = "❖";
+    pub const PROFILE: &str = "👤";
     pub const ADD: &str = "+";
     pub const UP: &str = "▲";
     pub const DOWN: &str = "▼";
-    pub const DELETE: &str = "✕";
+    pub const DELETE: &str = "✖";
     pub const FOLDER: &str = "📁";
     pub const KNOB: &str = "◎";
     pub const CHECK: &str = "✓";

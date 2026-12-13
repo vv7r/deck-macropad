@@ -40,8 +40,8 @@ pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
                 "“Applications” follows the apps playing sound (Spotify, Discord, a game…)."
             ),
             tr!(
-                "« Sortie audio » fait aussi basculer la sortie Windows au clic. Une sortie a la même couleur sur les deux potentiomètres.",
-                "“Audio output” also switches the Windows output on click. An output has the same colour on both knobs."
+                "« Sortie audio » fait aussi basculer la sortie audio du système au clic. Une sortie a la même couleur sur les deux potentiomètres.",
+                "“Audio output” also switches the system audio output on click. An output has the same colour on both knobs."
             ),
             tr!("L'overlay affiche la cible et son volume.", "The overlay shows the target and its volume."),
         ],

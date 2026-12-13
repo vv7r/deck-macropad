@@ -22,6 +22,14 @@ Cross-platform desktop controller (**Windows**, **Linux**, **macOS**) and custom
 - **Ultra-lightweight**: runs as a minimal background tray daemon (**~3 MB private RAM on Windows**, **0% idle CPU**, zero GPU/OpenGL context while closed); the `egui` settings window is spawned on demand and frees 100% of its memory as soon as you close it.
 - **All-in-one interactive firmware assistant**: single guided script (`deck-tool.bat` / `./deck-tool.sh`) handling `UBOOT` entry, read-only flash backup, `.key` generation, firmware compilation, flashing, and factory restore.
 
+<p align="center">
+  <img src="docs/screenshots/dashboard.jpg" alt="Deck dashboard: live deck view, output volume, lighting effect and profile" width="760">
+</p>
+
+| Keys | Knobs | Lighting |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/keys.jpg" alt="Keys page: per-key action inspector" width="250"> | <img src="docs/screenshots/knobs.jpg" alt="Knobs page: per-app or output volume roles" width="250"> | <img src="docs/screenshots/lighting.jpg" alt="Lighting page: built-in effects, press effect and live preview" width="250"> |
+
 ---
 
 ## Table of Contents
