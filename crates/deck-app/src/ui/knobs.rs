@@ -12,7 +12,6 @@ use crate::app::DeckApp;
 use crate::config::{app_color, KnobMode, Target, TargetKind, PALETTE};
 
 pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
-    super::page_top(app, ui, p, tr!("Potentiomètres", "Knobs"), "");
     let cols = if ui.available_width() > 640.0 { 2 } else { 1 };
     let mut select = None;
     ui.columns(cols, |c| {

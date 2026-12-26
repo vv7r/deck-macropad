@@ -1,7 +1,7 @@
 # Deck
 
 <p align="center">
-  <a href="../../releases"><img alt="release v1.3.2" src="https://img.shields.io/badge/release-v1.3.2-007ec6"></a>
+  <a href="../../releases"><img alt="release v1.4.0" src="https://img.shields.io/badge/release-v1.4.0-007ec6"></a>
   <img alt="platform Windows | Linux x64 | macOS arm64" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-007ec6">
   <img alt="runtime none" src="https://img.shields.io/badge/runtime-none-2ea043">
   <img alt="built with Rust + egui" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-b7410e">
@@ -103,9 +103,12 @@ The desktop app and the custom firmware are **independent and complementary**:
 | Background lighting effects | 1 mode & 1 color (out of 8) for the whole pad | **9 hardware effects** (static, per-key RGB, 2/3-color angled gradient, rainbow, color cycle, breathing, twinkle, fire) |
 | Key-press lighting effects | Basic single-mode | **4 overlay effects** (flash, ripple, cross, rainbow) with independent color, fade/hold, duration & brightness |
 | Live volume bar on key LEDs when turning a knob | ✘ | ✔ (target color or custom color, brightness, hold time) |
+| Leave the LEDs to another app (one switch) | ✔ | ✔ |
 | One-click reboot into USB update mode (`UBOOT`) | ✘ (requires ESP32 USB key once) | ✔ (**Device → Restart in update mode**) |
 
-> **When the Deck app is not running**: the deck emits standard harmless keycodes programmed once by the setup wizard (`Ctrl+Shift+F13–F24` for the keys, `Ctrl+Alt+Shift+F13–F18` for the knobs — never a bare F-key, which systems reserve, e.g. `F14`/`F15` = display brightness on macOS), and its LEDs keep running standalone in hardware from internal flash.
+> **When the Deck app is not running**: the deck sends media codes that nothing uses, written once by the app (`0x120–0x12B` for the keys, `0x130–0x135` for the knobs, all reserved in the USB HID tables). No keyboard key is pressed, so neither the system nor a game reacts to them. Its LEDs keep running standalone in hardware from internal flash.
+
+> **Already using an RGB app for the whole PC?** Turn on **Let another app control the LEDs**, at the top of the settings on the **Lighting** page: Deck then leaves the LEDs alone (no background effect, no volume bar), and everything else keeps working. With the custom firmware, that app can light the keys through the [`03 FA …` commands](hardware/firmware/README.md#driving-the-leds-from-another-app), and the key-press effect set in Deck still plays over its colours; it can also read the `external` key of the `[led]` section in `config.toml`.
 
 ---
 
@@ -147,7 +150,7 @@ Download the archive or binary for your OS from the [Releases](../../releases) p
 
    macOS asks for each permission only once. If **Deck** is missing from a list (request dismissed, entry removed…), click **+** under the list, press **⌘⇧G**, type `/Applications/Deck.app` and switch it on — or drag **Deck** from the Finder into the list. Deck picks the permission up by itself, no restart needed.
 4. **After every Deck update**: Deck is signed *ad hoc* (no paid Apple Developer ID), so macOS ties each permission to the exact build and silently stops honouring it when the app changes. Symptom: the deck is detected, but keys and knobs do nothing (or per-app volume reports a permission error). Fix: in each list above, select **Deck**, remove it with **−**, then add it back with **+**.
-5. **Coming from an earlier Deck version**: run **Device → Set up the deck…** again, **Step 1 included**. Keys now send `Ctrl+Shift+F13–F24`: the former bare `F14`/`F15` change the Mac's display brightness before Deck can see them. (Old codes are still recognised, so nothing breaks in the meantime.)
+5. **Coming from an earlier Deck version**: press a key or turn a knob, then click **Update the deck** at the bottom of the window. The codes of earlier versions press Ctrl, Shift and Alt, which games react to, and the oldest ones (bare `F14`/`F15`) change the Mac's display brightness before Deck can see them. (Old codes are still recognised, so nothing breaks in the meantime.)
 6. **Custom firmware**: detected on macOS as on Windows (**Device** page: *Deck firmware v1.5 detected*). macOS does not send the HID `SET_IDLE` request the deck's USB stack waits for before answering, so Deck sends it itself.
 7. **Per-app volume** (*Applications* knob mode): lists the apps with a Dock icon that played sound in the last 10 minutes (a browser's audio helper counts as the browser). macOS has no per-app volume API: below 100 %, Deck mutes the app's own output through a Core Audio *process tap* and plays it again at the chosen volume on the default output; back at 100 %, the tap is removed and the sound takes its normal path again.
 8. *(Optional)* Install `SwitchAudioSource` (`brew install switchaudio-osx`) to switch between audio outputs with a knob click. Output volume and mute work natively (CoreAudio).
@@ -162,7 +165,7 @@ Download the archive or binary for your OS from the [Releases](../../releases) p
 
 ### First-Time Calibration (All OSes)
 1. Open **Device → Set up the deck…**:
-   - **Step 1** writes non-conflicting keycodes (`Ctrl+Shift+F13–F24`, `Ctrl+Alt+Shift+F13–F18`) into the deck's internal memory (once, and again after updating from an earlier Deck version).
+   - **Step 1** writes media codes that nothing else uses into the deck's internal memory, once. After updating from an earlier Deck version, a click on **Update the deck**, at the bottom of the window, does it: no new calibration.
    - **Step 2** asks you to press each key and turn/click each knob once so physical positions match your layout.
 2. Closing the window (`[X]`) exits the GUI process and leaves only the lightweight tray daemon running; choose **Quit** in the tray menu to stop everything.
 

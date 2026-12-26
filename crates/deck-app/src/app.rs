@@ -78,6 +78,8 @@ pub struct DeckApp {
     pub wordmark: Option<egui::TextureHandle>,
     pub wizard: Option<crate::ui::wizard::Wizard>,
     pub programming_deck: bool,
+    /// Outcome of the last update of the deck's codes, outside the wizard / Issue de la dernière mise à jour des codes du deck, hors assistant.
+    pub codes_written: Option<(bool, Instant)>,
     pub add_combo_open: bool,
     pub device_connected: bool,
     pub device_log: Vec<String>,
@@ -190,6 +192,7 @@ impl DeckApp {
             wordmark: None,
             wizard: None,
             programming_deck: false,
+            codes_written: None,
             add_combo_open: false,
             device_connected: false,
             device_log: Vec::new(),
@@ -406,6 +409,7 @@ impl DeckApp {
         self.live.current_app = s.current_app;
         self.live.knob_level = s.knob_level;
         self.playing = s.playing.into_iter().collect();
+        self.live.former_codes = s.former_codes;
         self.live.last_unknown = s
             .last_unknown
             .and_then(|(sig, ms)| now.checked_sub(Duration::from_millis(ms as u64)).map(|t| (sig, t)));
@@ -454,6 +458,10 @@ impl DeckApp {
                 DaemonEvent::CaptureResult(sc) => self.pending_capture = Some(sc),
                 DaemonEvent::ProgramDone(ok) => {
                     self.programming_deck = false;
+                    self.live.former_codes &= !ok;
+                    if self.wizard.is_none() {
+                        self.codes_written = Some((ok, Instant::now()));
+                    }
                     crate::ui::wizard::on_program_done(self, ok);
                 }
                 DaemonEvent::Focus => {

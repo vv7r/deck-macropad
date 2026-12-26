@@ -1,7 +1,7 @@
 # Deck
 
 <p align="center">
-  <a href="../../releases"><img alt="release v1.3.2" src="https://img.shields.io/badge/release-v1.3.2-007ec6"></a>
+  <a href="../../releases"><img alt="release v1.4.0" src="https://img.shields.io/badge/release-v1.4.0-007ec6"></a>
   <img alt="platform Windows | Linux x64 | macOS arm64" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-007ec6">
   <img alt="runtime none" src="https://img.shields.io/badge/runtime-none-2ea043">
   <img alt="built with Rust + egui" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-b7410e">
@@ -105,9 +105,12 @@ L'application de bureau et le firmware maison sont **deux briques indépendantes
 | Effets d'éclairage de fond | 1 mode et 1 couleur (parmi 8) pour tout le deck | **9 effets matériels** (fixe, couleur par touche, dégradé 2/3 couleurs avec angle, arc-en-ciel, cycle, respiration, étoiles, feu) |
 | Effets lumineux à l'appui d'une touche | Basique | **4 effets superposés** (flash, onde, croix, arc-en-ciel) avec couleur, fondu/maintien, durée et luminosité séparés |
 | Barre de volume sur les touches en tournant un potentiomètre | ✘ | ✔ (couleur de la cible ou au choix, luminosité, délai de retour) |
+| Laisser les LED à une autre appli (un interrupteur) | ✔ | ✔ |
 | Passage en mode mise à jour USB (`UBOOT`) en 1 clic | ✘ (nécessite un ESP32 la 1ʳᵉ fois) | ✔ (**Appareil → Redémarrer en mode mise à jour**) |
 
-> **Quand l'application Deck n'est pas lancée** : le deck envoie les codes neutres écrits par l'assistant de configuration (`Ctrl+Maj+F13–F24` pour les touches, `Ctrl+Alt+Maj+F13–F18` pour les potentiomètres — jamais une touche F seule, que les systèmes se réservent, ex. `F14`/`F15` = luminosité de l'écran sous macOS), ignorés par la quasi-totalité des logiciels, et l'éclairage enregistré dans la mémoire du deck continue de tourner de façon autonome.
+> **Quand l'application Deck n'est pas lancée** : le deck envoie des codes multimédia que rien n'utilise, écrits une fois par l'appli (`0x120–0x12B` pour les touches, `0x130–0x135` pour les potentiomètres, tous réservés dans les tables USB HID). Aucune touche de clavier n'est enfoncée, donc ni le système ni un jeu n'y réagit. L'éclairage enregistré dans la mémoire du deck continue de tourner de façon autonome.
+
+> **Tu as déjà une appli RGB pour tout le PC ?** Active **Laisser les LED à une autre appli**, en haut des réglages de la page **Éclairage** : Deck laisse alors les LED tranquilles (ni effet de fond, ni barre de volume), et tout le reste continue de marcher. Avec le firmware maison, cette appli peut éclairer les touches avec les [commandes `03 FA …`](hardware/firmware/LISEZMOI.md#piloter-les-led-depuis-une-autre-appli), et l'effet à l'appui réglé dans Deck se joue toujours par-dessus ses couleurs ; elle peut aussi lire la clé `external` de la section `[led]` de `config.toml`.
 
 ---
 
@@ -149,7 +152,7 @@ Télécharge l'exécutable correspondant à ton système depuis la page [Release
 
    macOS ne demande chaque autorisation qu'une fois. Si **Deck** manque dans une liste (demande refusée, entrée supprimée…), clique sur **+** sous la liste, tape **⌘⇧G**, saisis `/Applications/Deck.app` et active-le — ou glisse **Deck** depuis le Finder dans la liste. Deck prend l'autorisation en compte tout seul, sans redémarrer.
 4. **Après chaque mise à jour de Deck** : Deck est signé *ad hoc* (sans compte Apple Developer payant), donc macOS lie chaque autorisation à la version exacte et cesse en silence de l'appliquer quand l'appli change. Symptôme : le deck est détecté, mais touches et potentiomètres ne font rien (ou le volume par appli signale une autorisation manquante). Solution : dans chaque liste ci-dessus, sélectionne **Deck**, retire-le avec **−**, puis rajoute-le avec **+**.
-5. **En venant d'une version précédente de Deck** : refais **Appareil → Configurer le deck…**, **étape 1 comprise**. Les touches envoient désormais `Ctrl+Maj+F13–F24` : les anciens `F14`/`F15` seuls changent la luminosité de l'écran du Mac avant que Deck ne les voie. (Les anciens codes restent reconnus, rien ne casse en attendant.)
+5. **En venant d'une version précédente de Deck** : appuie sur une touche ou tourne un potentiomètre, puis clique sur **Mettre à jour le deck** en bas de la fenêtre. Les codes des versions précédentes appuient sur Ctrl, Maj et Alt, ce qui fait réagir les jeux, et les plus anciens (`F14`/`F15` seuls) changent la luminosité de l'écran du Mac avant que Deck ne les voie. (Les anciens codes restent reconnus, rien ne casse en attendant.)
 6. **Firmware maison** : détecté sous macOS comme sous Windows (page **Appareil** : *Firmware du deck v1.5 détecté*). macOS n'envoie pas la requête HID `SET_IDLE` que la pile USB du deck attend avant de répondre, donc Deck l'envoie lui-même.
 7. **Volume par appli** (mode *Applications* des potentiomètres) : liste les applis avec une icône dans le Dock qui ont joué du son ces 10 dernières minutes (le processus audio d'un navigateur compte comme le navigateur). macOS n'a pas d'API de volume par appli : sous 100 %, Deck coupe la sortie propre de l'appli via une *prise audio* Core Audio (« process tap ») et la rejoue au volume choisi sur la sortie par défaut ; revenu à 100 %, la prise est retirée et le son reprend son chemin normal.
 8. *(Optionnel)* Installe `SwitchAudioSource` (`brew install switchaudio-osx`) pour basculer entre plusieurs sorties audio au clic d'un potentiomètre. Le volume et le muet de la sortie fonctionnent nativement (CoreAudio).
@@ -164,7 +167,7 @@ Télécharge l'exécutable correspondant à ton système depuis la page [Release
 
 ### Première configuration du deck (tous OS)
 1. Ouvre **Appareil → Configurer le deck…** :
-   - **Étape 1** : écrit les codes neutres (`Ctrl+Maj+F13–F24`, `Ctrl+Alt+Maj+F13–F18`) dans la mémoire du deck (une fois, puis à nouveau après une mise à jour depuis une version précédente de Deck).
+   - **Étape 1** : écrit une fois, dans la mémoire du deck, des codes multimédia que rien d'autre n'utilise. Après une mise à jour depuis une version précédente de Deck, un clic sur **Mettre à jour le deck**, en bas de la fenêtre, suffit : pas de nouvelle calibration.
    - **Étape 2** : te demande d'actionner chaque touche et chaque potentiomètre pour associer leur position physique.
 2. Fermer la fenêtre (`[X]`) quitte complètement le processus graphique et laisse uniquement l'icône légère en zone de notification ; choisis **Quitter** dans le menu de l'icône pour tout arrêter.
 

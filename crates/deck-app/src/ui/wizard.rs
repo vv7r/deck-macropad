@@ -118,6 +118,7 @@ pub fn poll(app: &mut DeckApp) {
         let entries: Vec<MappingEntry> =
             learned.iter().map(|&(control, signature)| MappingEntry { control, signature }).collect();
         app.config.mapping = entries;
+        app.config.complete_mapping();
         app.set_calibrating(false);
         app.wizard = Some(Wizard::Done);
     }
@@ -145,8 +146,8 @@ pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 tr!(
-                    "Le deck reçoit des codes que personne d'autre n'utilise (Ctrl+Maj+F13–F24…, jamais une touche F seule). C'est enregistré dans sa mémoire : à faire une seule fois, ou après avoir utilisé l'appli d'origine.",
-                    "The deck gets codes nobody else uses (Ctrl+Shift+F13–F24…, never a bare F-key). They are stored in its memory: do it once, or after using the vendor app."
+                    "Le deck reçoit des codes multimédia que rien d'autre n'utilise, ni le système, ni les jeux. C'est enregistré dans sa mémoire : à faire une seule fois, ou après avoir utilisé l'appli d'origine.",
+                    "The deck gets media codes nothing else uses, neither the system nor games. They are stored in its memory: do it once, or after using the vendor app."
                 ),
             );
             if error {

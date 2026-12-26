@@ -11,7 +11,6 @@ use crate::app::{DeckApp, Page};
 use crate::config::{app_color, KnobMode};
 
 pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
-    super::page_top(app, ui, p, tr!("Tableau de bord", "Dashboard"), "");
     // Upright deck: the summary cards go next to it, inside the deck card.
     // Deck vertical : les cartes de résumé se placent à côté, dans la carte du deck.
     let fit = super::upright_fit(app, ui.available_width() - 40.0, 540.0, 200.0);
@@ -107,7 +106,15 @@ fn summary(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, cols: usize) {
         let ui = &mut c[next()];
         gap(ui);
         widgets::card_titled(ui, p, tr!("Éclairage", "Lighting"), |ui| {
-            if app.fw.is_some() {
+            if app.config.led.external {
+                ui.label(RichText::new(tr!("Autre appli", "Other app")).font(theme::heading(24.0)).color(p.text));
+                let sub = if app.fw.is_some() {
+                    trf!("À l'appui : {}", "On press: {}", app.config.led.fx.press.labels().0)
+                } else {
+                    tr!("Deck n'y touche pas", "Deck leaves it alone").to_string()
+                };
+                ui.label(RichText::new(sub).size(12.5).color(p.text_dim));
+            } else if app.fw.is_some() {
                 let fx = &app.config.led.fx;
                 ui.label(RichText::new(fx.effect.labels().0).font(theme::heading(24.0)).color(p.text));
                 let press = fx.press.labels().0;
@@ -147,10 +154,13 @@ fn summary(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, cols: usize) {
 /// Petite rangée des couleurs utilisées par l'éclairage.
 fn swatches(ui: &mut egui::Ui, app: &DeckApp) {
     use crate::config::FxEffect;
-    let colors: Vec<[u8; 3]> = if app.fw.is_some() {
+    const DARK: [u8; 3] = [40, 44, 70];
+    let colors: Vec<[u8; 3]> = if app.config.led.external {
+        vec![DARK]
+    } else if app.fw.is_some() {
         let fx = &app.config.led.fx;
         match fx.effect {
-            FxEffect::Off => vec![[40, 44, 70]],
+            FxEffect::Off => vec![DARK],
             FxEffect::PerKey => fx.key_colors.iter().take(6).copied().collect(),
             FxEffect::Gradient => {
                 let mut v = vec![fx.gradient_color1, fx.color2];

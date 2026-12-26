@@ -13,6 +13,7 @@ mod library;
 mod lighting;
 mod settings;
 pub mod theme;
+pub mod titlebar;
 mod widgets;
 pub mod wizard;
 
@@ -22,7 +23,7 @@ use deck_core::model::{Control, KnobAction};
 use eframe::egui::{self, Align2, Color32, FontId, Margin, RichText, Vec2};
 
 use crate::app::{DeckApp, Page};
-use crate::config::{LedColorCfg, LedModeCfg, Rgb};
+use crate::config::{FxConfig, FxEffect, LedColorCfg, LedModeCfg, Rgb};
 use deck_visual::{DeckView, KeyView, KnobView, Selected};
 use theme::{icon, Palette, BAD, GOOD, WARN};
 
@@ -38,12 +39,20 @@ const COMPACT_NAV: f32 = 1120.0;
 ///
 /// Largeur de fenêtre sous laquelle le panneau de droite passe sous la page.
 const SIDE_INLINE: f32 = 1040.0;
+/// Height of the top of the window (logo, page title, window buttons), which does not scroll.
+///
+/// Hauteur du haut de la fenêtre (logo, titre de la page, boutons de la fenêtre), qui ne défile pas.
+const HEADER: f32 = 66.0;
 
 pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
     let p = theme::palette(app.config.ui.theme);
     theme::paint_background(ui.ctx(), &p);
-    let width = ui.ctx().content_rect().width();
+    let window = ui.ctx().content_rect();
+    let width = window.width();
     let compact = width < COMPACT_NAV;
+    if titlebar::OURS {
+        titlebar::drag_area(ui, egui::Rect::from_min_size(window.min, Vec2::new(width, HEADER)));
+    }
 
     egui::Panel::left("nav")
         .exact_size(if compact { 76.0 } else { 232.0 })
@@ -56,17 +65,22 @@ pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 }))
                 .show(ui, |ui| nav_device(app, ui, &p, compact));
+            brand(app, ui, compact);
             egui::ScrollArea::vertical().id_salt("nav_scroll").auto_shrink([false, false]).show(ui, |ui| nav(app, ui, &p, compact));
         });
+
+    codes_strip(app, ui, &p);
 
     let has_side = matches!(app.page, Page::Dashboard | Page::Keys | Page::Knobs | Page::Lighting);
     let side_panel = has_side && width >= SIDE_INLINE;
     if side_panel {
+        // Below the window buttons / Sous les boutons de la fenêtre.
+        let top = if titlebar::OURS { 40 } else { 22 };
         egui::Panel::right("side")
             .exact_size(330.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(p.nav).inner_margin(Margin { left: 18, right: 18, top: 22, bottom: 16 }))
+            .frame(egui::Frame::new().fill(p.nav).inner_margin(Margin { left: 18, right: 18, top, bottom: 16 }))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("side_scroll").auto_shrink([false, false]).show(ui, |ui| side(app, ui, &p));
             });
@@ -88,7 +102,7 @@ pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
     if !messages.is_empty() {
         egui::Panel::bottom("messages")
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(p.nav).inner_margin(Margin::symmetric(20, 8)))
+            .frame(egui::Frame::new().fill(p.nav).inner_margin(Margin { left: 28, right: 18, top: 8, bottom: 8 }))
             .show(ui, |ui| {
                 for (m, c) in messages {
                     ui.label(RichText::new(m).color(c));
@@ -96,11 +110,18 @@ pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
             });
     }
 
+    egui::Panel::top("header")
+        .exact_size(HEADER)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().inner_margin(Margin { left: 28, right: 42, top: 22, bottom: 0 }))
+        .show(ui, |ui| header(app, ui, &p, titlebar::OURS && !side_panel));
+
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 22, bottom: 16 }))
+        .frame(egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 0, bottom: 16 }))
         .show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt(("page", app.page as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                egui::Frame::new().inner_margin(Margin { left: 0, right: 14, top: 0, bottom: 0 }).show(ui, |ui| {
+                egui::Frame::new().inner_margin(Margin { left: 0, right: 14, top: 13, bottom: 0 }).show(ui, |ui| {
                     page(app, ui, &p);
                     if has_side && !side_panel {
                         ui.add_space(14.0);
@@ -109,6 +130,106 @@ pub fn draw(app: &mut DeckApp, ui: &mut egui::Ui) {
                 });
             });
         });
+
+    if titlebar::OURS {
+        titlebar::resize_edges(ui, window);
+        titlebar::buttons(ui, &p, window);
+    }
+}
+
+/// Strip at the bottom of the window while the deck still has the codes of an earlier version, which press Ctrl,
+/// Shift and Alt: one click writes the new ones, with no new calibration ([`crate::config::Config::complete_mapping`]).
+///
+/// Bandeau en bas de la fenêtre tant que le deck a encore les codes d'une version précédente, qui appuient sur
+/// Ctrl, Maj et Alt : un clic écrit les nouveaux, sans nouvelle calibration.
+fn codes_strip(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
+    const SHOW_RESULT: Duration = Duration::from_secs(20);
+    let result = app.codes_written.filter(|(_, t)| t.elapsed() < SHOW_RESULT);
+    let done = matches!(result, Some((true, _)));
+    if app.wizard.is_some() || !(app.live.former_codes || done) {
+        return;
+    }
+    if let Some((_, t)) = result {
+        ui.ctx().request_repaint_after(SHOW_RESULT.saturating_sub(t.elapsed()));
+    }
+    egui::Panel::bottom("codes")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(p.nav).inner_margin(Margin { left: 28, right: 18, top: 10, bottom: 10 }))
+        .show(ui, |ui| {
+            if !app.live.former_codes {
+                let t = tr!("Deck mis à jour : les jeux ne voient plus ses codes.", "Deck updated: games no longer see its codes.");
+                ui.label(RichText::new(format!("{}  {t}", icon::CHECK)).color(GOOD));
+                return;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if app.programming_deck {
+                    tr!("Écriture en cours…", "Writing…")
+                } else {
+                    tr!("Mettre à jour le deck", "Update the deck")
+                };
+                let can = app.device_connected && !app.programming_deck;
+                ui.add_enabled_ui(can, |ui| {
+                    if widgets::primary_button(ui, p, label, 0.0).clicked() {
+                        app.request_program_deck();
+                    }
+                });
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    let (text, color) = if matches!(result, Some((false, _))) && !app.programming_deck {
+                        (tr!("L'écriture a échoué : débranche le deck, rebranche-le, puis réessaie.", "Writing failed: unplug the deck, plug it back, then try again."), BAD)
+                    } else {
+                        (tr!("Dans un jeu, ton deck appuie aussi sur Ctrl, Maj et Alt.", "In a game, your deck also presses Ctrl, Shift and Alt."), WARN)
+                    };
+                    ui.label(RichText::new(text).color(color));
+                    widgets::hint(
+                        ui,
+                        p,
+                        tr!(
+                            "Un clic suffit. Sur un autre ordinateur, mets aussi Deck à jour.",
+                            "One click fixes it. On another computer, update Deck too."
+                        ),
+                    );
+                });
+            });
+        });
+}
+
+fn page_name(page: Page) -> &'static str {
+    match page {
+        Page::Dashboard => tr!("Tableau de bord", "Dashboard"),
+        Page::Keys => tr!("Touches", "Keys"),
+        Page::Knobs => tr!("Potentiomètres", "Knobs"),
+        Page::Lighting => tr!("Éclairage", "Lighting"),
+        Page::Overlay => "Overlay",
+        Page::Profiles => tr!("Profils", "Profiles"),
+        Page::Sounds => tr!("Sons", "Sounds"),
+        Page::Device => tr!("Appareil", "Device"),
+        Page::Settings => tr!("Paramètres", "Settings"),
+        Page::About => tr!("À propos", "About"),
+    }
+}
+
+/// Page title, with the active-profile picker on the right on the pages that depend on it.
+/// `window_buttons`: they are above this part of the window, so leave them their room.
+///
+/// Titre de la page, avec le sélecteur de profil actif à droite sur les pages qui en dépendent.
+/// `window_buttons` : ils sont au-dessus de cette partie de la fenêtre, on leur laisse leur place.
+fn header(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, window_buttons: bool) {
+    ui.horizontal(|ui| {
+        // Not selectable, so the window can be moved by its title too / Non sélectionnable, pour pouvoir déplacer la fenêtre aussi par son titre.
+        ui.add(egui::Label::new(RichText::new(page_name(app.page)).font(theme::heading(26.0)).color(p.text)).selectable(false));
+        if matches!(app.page, Page::Dashboard | Page::Keys | Page::Knobs | Page::Lighting | Page::Sounds) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                if window_buttons {
+                    // The panel's margin already leaves 42 px of it; 12 px of gap.
+                    // La marge du panneau en laisse déjà 42 px ; 12 px d'écart.
+                    ui.add_space(titlebar::BUTTONS.x - 42.0 + 12.0);
+                }
+                profile_picker(app, ui, p);
+            });
+        }
+    });
 }
 
 fn page(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
@@ -137,8 +258,10 @@ fn side(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     }
 }
 
-fn nav(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, compact: bool) {
-    // Brand / Marque.
+/// Logo and "DECK" wordmark at the top of the navigation.
+///
+/// Logo et logotype « DECK » en haut de la navigation.
+fn brand(app: &mut DeckApp, ui: &mut egui::Ui, compact: bool) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(if compact { ui.available_width() } else { 34.0 }, 34.0), egui::Sense::hover());
         let logo = egui::Rect::from_center_size(if compact { rect.center() } else { rect.center() + Vec2::new(6.0, 0.0) }, Vec2::splat(32.0));
@@ -161,37 +284,42 @@ fn nav(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, compact: bool) {
             ui.add(egui::Image::new((tex.id(), Vec2::new(100.0, 33.0))));
         }
     });
-    ui.add_space(18.0);
+}
 
-    let fx_badge = app.fw.map(|_| app.config.led.fx.effect.labels().0);
+fn nav(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, compact: bool) {
+    ui.add_space(18.0);
+    let fx_badge = if app.config.led.external {
+        Some(tr!("Autre appli", "Other app"))
+    } else {
+        app.fw.map(|_| app.config.led.fx.effect.labels().0)
+    };
     let profiles = app.config.profiles.len().to_string();
     let sounds = app.sounds_count().to_string();
-    let mut item = |ui: &mut egui::Ui, page: Page, ic: &str, label: &str, badge: Option<&str>| {
-        if widgets::nav_item(ui, p, app.page == page, ic, label, badge, compact) {
+    let mut item = |ui: &mut egui::Ui, page: Page, ic: &str, badge: Option<&str>| {
+        if widgets::nav_item(ui, p, app.page == page, ic, page_name(page), badge, compact) {
             app.page = page;
         }
     };
-    item(ui, Page::Dashboard, icon::DASHBOARD, tr!("Tableau de bord", "Dashboard"), None);
-    item(ui, Page::Keys, icon::TILES, tr!("Touches", "Keys"), None);
-    item(ui, Page::Knobs, icon::KNOB, tr!("Potentiomètres", "Knobs"), None);
-    item(ui, Page::Lighting, icon::LIGHT, tr!("Éclairage", "Lighting"), fx_badge);
-    item(ui, Page::Overlay, icon::MONITOR, "Overlay", None);
+    item(ui, Page::Dashboard, icon::DASHBOARD, None);
+    item(ui, Page::Keys, icon::TILES, None);
+    item(ui, Page::Knobs, icon::KNOB, None);
+    item(ui, Page::Lighting, icon::LIGHT, fx_badge);
+    item(ui, Page::Overlay, icon::MONITOR, None);
     if compact {
         ui.add_space(8.0);
     } else {
         widgets::nav_section(ui, p, tr!("Bibliothèque", "Library"));
     }
-    item(ui, Page::Profiles, icon::PROFILE, tr!("Profils", "Profiles"), Some(&profiles));
-    item(ui, Page::Sounds, icon::MUSIC, tr!("Sons", "Sounds"), Some(&sounds));
+    item(ui, Page::Profiles, icon::PROFILE, Some(&profiles));
+    item(ui, Page::Sounds, icon::MUSIC, Some(&sounds));
     if compact {
         ui.add_space(8.0);
     } else {
         widgets::nav_section(ui, p, tr!("Système", "System"));
     }
-    item(ui, Page::Device, icon::DEVICES, tr!("Appareil", "Device"), None);
-    item(ui, Page::Settings, icon::SETTINGS, tr!("Paramètres", "Settings"), None);
-    item(ui, Page::About, icon::INFO, tr!("À propos", "About"), None);
-
+    item(ui, Page::Device, icon::DEVICES, None);
+    item(ui, Page::Settings, icon::SETTINGS, None);
+    item(ui, Page::About, icon::INFO, None);
 }
 
 /// Device card at the bottom of the navigation (connection, firmware, language).
@@ -241,23 +369,6 @@ fn nav_device(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, compact: bool) 
     }
 }
 
-/// Page title with the active-profile picker on the right.
-///
-/// Titre de la page avec le sélecteur de profil actif à droite.
-pub(crate) fn page_top(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, title: &str, subtitle: &str) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - 230.0).max(200.0));
-            ui.label(RichText::new(title).font(theme::heading(26.0)).color(p.text));
-            if !subtitle.is_empty() {
-                ui.label(RichText::new(subtitle).size(13.5).color(p.text_dim));
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| profile_picker(app, ui, p));
-    });
-    ui.add_space(14.0);
-}
-
 fn profile_picker(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     let names: Vec<String> = app.config.profiles.iter().map(|p| p.name.clone()).collect();
     let active = app.config.active_profile;
@@ -274,6 +385,21 @@ fn profile_picker(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
         });
     if let Some(i) = choice {
         app.config.switch_profile(i);
+    }
+}
+
+/// Effects to draw. LEDs left to another program: only the press effect, since Deck does not know
+/// what they show behind it.
+///
+/// Effets à dessiner. LED laissées à un autre programme : seulement l'effet à l'appui, puisque Deck
+/// ne sait pas ce qu'elles affichent derrière.
+fn shown_fx(app: &DeckApp) -> std::borrow::Cow<'_, FxConfig> {
+    use std::borrow::Cow;
+    let led = &app.config.led;
+    if led.external {
+        Cow::Owned(FxConfig { effect: FxEffect::Off, ..led.fx.clone() })
+    } else {
+        Cow::Borrowed(&led.fx)
     }
 }
 
@@ -304,7 +430,7 @@ pub(crate) fn build_view(app: &DeckApp, p: &Palette, t: f64, lighting: bool) -> 
     // Firmware personnalisé : chaque LED est simulée (effet de fond + effet à l'appui).
     let leds = app.fw.filter(|_| lighting).map(|_| {
         let press = wave.map(|(key, age)| fx_preview::Press { key, age });
-        fx_preview::frame(&app.config.led.fx, app.config.ui.orientation, t, press)
+        fx_preview::frame(&shown_fx(app), app.config.ui.orientation, t, press)
     });
     let keys = app
         .config
@@ -341,7 +467,8 @@ pub(crate) fn build_view(app: &DeckApp, p: &Palette, t: f64, lighting: bool) -> 
         .collect();
     // Custom firmware: everything is in the per-key colours; original firmware: bed tint + modes.
     // Firmware personnalisé : tout passe par les couleurs par touche ; firmware d'origine : teinte du fond + modes.
-    let (led_mode, led_color, press_color) = if app.fw.is_some() {
+    // LEDs left to another program: no modes drawn / LED laissées à un autre programme : aucun mode dessiné.
+    let (led_mode, led_color, press_color) = if app.fw.is_some() || app.config.led.external {
         (LedModeCfg::Off, app.config.led.fx.color, None)
     } else {
         (app.config.led.mode, led_rgb(app.config.led.color), None)
@@ -403,7 +530,7 @@ pub(crate) fn show_deck(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette, max_w
     let press = view.wave.map(|(key, age)| fx_preview::Press { key, age });
     let animating = deck_visual::animating(&view)
         || !app.playing.is_empty()
-        || (lighting && app.fw.is_some() && fx_preview::animated(&app.config.led.fx, press));
+        || (lighting && app.fw.is_some() && fx_preview::animated(&shown_fx(app), press));
     let resp = ui.vertical_centered(|ui| deck_visual::show(ui, &view, width)).inner;
     if animating {
         ui.ctx().request_repaint();

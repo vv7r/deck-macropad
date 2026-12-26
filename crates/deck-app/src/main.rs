@@ -132,11 +132,15 @@ fn run_ui() -> eframe::Result {
         return Ok(());
     };
     let icon = eframe::egui::IconData { rgba: tray::ICON_64.to_vec(), width: 64, height: 64 };
+    // Without the system's bar, its height goes to the interface: same size on screen.
+    // Sans la barre du système, sa hauteur revient à l'interface : même taille à l'écran.
+    let height = if ui::titlebar::OURS { 890.0 } else { 860.0 };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Deck")
-            .with_inner_size([1160.0, 860.0])
+            .with_inner_size([1160.0, height])
             .with_min_inner_size([760.0, 560.0])
+            .with_decorations(!ui::titlebar::OURS)
             .with_icon(icon),
         renderer: eframe::Renderer::Glow,
         ..Default::default()

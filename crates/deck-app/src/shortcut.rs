@@ -55,14 +55,16 @@ impl Shortcut {
         Some(Shortcut { mods, vk })
     }
 
-    /// Press and release the chord in the active window.
+    /// Press and release the chord in the active window. `deck_mods`: the modifiers the deck itself holds
+    /// during this press (codes of Deck 1.3.1 and 1.3.2, none with the present ones).
     ///
-    /// Enfonce puis relâche la combinaison de touches dans la fenêtre active.
-    pub fn send(&self) -> anyhow::Result<()> {
+    /// Enfonce puis relâche la combinaison de touches dans la fenêtre active. `deck_mods` : les modificateurs
+    /// que le deck maintient lui-même pendant cet appui (codes de Deck 1.3.1 et 1.3.2, aucun avec les actuels).
+    pub fn send(&self, deck_mods: u8) -> anyhow::Result<()> {
         if !self.is_set() {
             return Ok(());
         }
-        imp::send(self)
+        imp::send(self, deck_mods)
     }
 }
 
@@ -172,7 +174,38 @@ mod imp {
         }
     }
 
-    pub fn send(sc: &Shortcut) -> anyhow::Result<()> {
+    /// Keys to send for `sc`, as (key, released); `down` tells which ones are held.
+    ///
+    /// A Ctrl or Shift already held would add to the shortcut (Ctrl+C would become Ctrl+Shift+C): the ones it
+    /// does not ask for are released first. The user's own are pressed back at the end, or a game would see them
+    /// let go of Ctrl; the deck's (`deck_mods`) are not, since it releases them itself. Alt is left alone (a lone
+    /// Alt release opens the window's menu bar).
+    ///
+    /// Touches à envoyer pour `sc`, sous la forme (touche, relâchée) ; `down` dit lesquelles sont enfoncées.
+    ///
+    /// Un Ctrl ou un Maj déjà enfoncé s'ajouterait au raccourci (Ctrl+C deviendrait Ctrl+Maj+C) : on relâche
+    /// d'abord ceux qu'il ne demande pas. Ceux de l'utilisateur sont réenfoncés à la fin, sinon un jeu le verrait
+    /// lâcher Ctrl ; pas ceux du deck (`deck_mods`), qui les relâche lui-même. Alt n'est pas touché (un Alt relâché
+    /// seul ouvre la barre de menus de la fenêtre).
+    fn chord(sc: &Shortcut, deck_mods: u8, down: impl Fn(u16) -> bool) -> Vec<(u16, bool)> {
+        let mut keys = Vec::new();
+        let mut back = Vec::new();
+        for (bit, v) in [
+            (modifiers::CTRL, vk::LCONTROL),
+            (modifiers::CTRL, vk::RCONTROL),
+            (modifiers::SHIFT, vk::LSHIFT),
+            (modifiers::SHIFT, vk::RSHIFT),
+        ] {
+            if !down(v) {
+                continue;
+            }
+            if sc.mods & bit == 0 {
+                keys.push((v, true));
+            }
+            if deck_mods & bit == 0 {
+                back.push((v, false));
+            }
+        }
         let mods: Vec<u16> = [
             (modifiers::CTRL, vk::LCONTROL),
             (modifiers::SHIFT, vk::LSHIFT),
@@ -183,39 +216,42 @@ mod imp {
         .filter(|(bit, _)| sc.mods & bit != 0)
         .map(|(_, v)| *v)
         .collect();
-        let mut inputs = Vec::new();
-        // The deck's key codes hold Ctrl+Shift while the key is down (deck_core::mapping::code_of), and
-        // the action fires on that press: release the Ctrl/Shift the shortcut does not ask for, or they
-        // would add to it (Ctrl+C would become Ctrl+Shift+C). Not restored: the deck releases its own.
-        // Alt is left alone (a lone Alt release opens the window's menu bar).
-        //
-        // Les codes des touches du deck maintiennent Ctrl+Maj pendant l'appui (deck_core::mapping::code_of),
-        // et l'action se déclenche à cet appui : on relâche les Ctrl/Maj que le raccourci ne demande pas,
-        // sinon ils s'y ajouteraient (Ctrl+C deviendrait Ctrl+Maj+C). Pas de rétablissement : le deck relâche
-        // les siens. Alt n'est pas touché (un Alt relâché seul ouvre la barre de menus de la fenêtre).
-        for (bit, held) in [
-            (modifiers::CTRL, [vk::LCONTROL, vk::RCONTROL]),
-            (modifiers::SHIFT, [vk::LSHIFT, vk::RSHIFT]),
-        ] {
-            if sc.mods & bit == 0 {
-                for v in held {
-                    if unsafe { GetAsyncKeyState(v as i32) } < 0 {
-                        inputs.push(key_input(v, true));
-                    }
-                }
-            }
-        }
-        for &m in &mods {
-            inputs.push(key_input(m, false));
-        }
-        inputs.push(key_input(sc.vk, false));
-        inputs.push(key_input(sc.vk, true));
-        for &m in mods.iter().rev() {
-            inputs.push(key_input(m, true));
-        }
+        keys.extend(mods.iter().map(|&m| (m, false)));
+        keys.extend([(sc.vk, false), (sc.vk, true)]);
+        keys.extend(mods.iter().rev().map(|&m| (m, true)));
+        keys.extend(back);
+        keys
+    }
+
+    pub fn send(sc: &Shortcut, deck_mods: u8) -> anyhow::Result<()> {
+        let keys = chord(sc, deck_mods, |v| unsafe { GetAsyncKeyState(v as i32) } < 0);
+        let inputs: Vec<INPUT> = keys.into_iter().map(|(v, up)| key_input(v, up)).collect();
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
         anyhow::ensure!(sent as usize == inputs.len(), "SendInput n'a envoyé que {sent}/{} événements", inputs.len());
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ctrl_held_by_the_user_is_given_back() {
+            const M: u16 = b'M' as u16;
+            let (down, up) = (false, true);
+            let ctrl = |v| v == vk::LCONTROL;
+            let plain = Shortcut { mods: 0, vk: M };
+            let with_ctrl = Shortcut { mods: modifiers::CTRL, vk: M };
+            let l = vk::LCONTROL;
+            assert_eq!(chord(&with_ctrl, 0, |_| false), [(l, down), (M, down), (M, up), (l, up)]);
+            // Held in a game (crouched), whether the shortcut uses it or not / Maintenu dans un jeu (accroupi),
+            // que le raccourci l'utilise ou non.
+            assert_eq!(chord(&plain, 0, ctrl), [(l, up), (M, down), (M, up), (l, down)]);
+            assert_eq!(chord(&with_ctrl, 0, ctrl), [(l, down), (M, down), (M, up), (l, up), (l, down)]);
+            // Held by the deck, with the codes of Deck 1.3.1 / Maintenu par le deck, avec les codes de Deck 1.3.1.
+            let deck = modifiers::CTRL | modifiers::SHIFT;
+            assert_eq!(chord(&plain, deck, ctrl), [(l, up), (M, down), (M, up)]);
+        }
     }
 }
 
@@ -257,7 +293,7 @@ mod imp {
         })
     }
 
-    pub fn send(sc: &Shortcut) -> anyhow::Result<()> {
+    pub fn send(sc: &Shortcut, _deck_mods: u8) -> anyhow::Result<()> {
         let key = xdotool_key(sc.vk).ok_or_else(|| anyhow::anyhow!("touche 0x{:02X} non supportée", sc.vk))?;
         let mut parts: Vec<&str> = Vec::new();
         if sc.mods & modifiers::CTRL != 0 {
@@ -364,7 +400,7 @@ mod imp {
         })
     }
 
-    pub fn send(sc: &Shortcut) -> anyhow::Result<()> {
+    pub fn send(sc: &Shortcut, _deck_mods: u8) -> anyhow::Result<()> {
         let kc = vk_to_macos_keycode(sc.vk).ok_or_else(|| anyhow::anyhow!("touche 0x{:02X} non supportée sur macOS", sc.vk))?;
         let mut flags = 0u64;
         if sc.mods & modifiers::CTRL != 0 {

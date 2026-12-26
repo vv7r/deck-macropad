@@ -22,6 +22,12 @@ Commandes étendues `03 FA …` sur `MI_00` (voir `crates/deck-core/src/firmware
 
 Brochage et notes PCB Bluetooth/batterie : [`../testfw/BROCHAGE.md`](../testfw/BROCHAGE.md). Sortie LED avec correction gamma 2,2.
 
+## Piloter les LED depuis une autre appli
+Active d'abord **Éclairage → Laisser les LED à une autre appli** dans Deck, sinon les deux applis écrivent sur les mêmes LED. Ensuite, depuis l'autre appli :
+- Envoie en continu des images `FA 01 <début> <nombre> <r v b>…` (LED 0 = touche d'identifiant 1). Elles restent en RAM, et l'éclairage réglé dans Deck revient tout seul quand elles s'arrêtent. Les octets 61-62 du rapport (identifiant de rapport `03` = octet 0, petit-boutiste) donnent la durée d'une image en ms si aucune autre ne suit ; `0` = 3 s. `FA 02` les arrête tout de suite.
+- Le deck dessine son effet à l'appui par-dessus tout, images en direct comprises, et cet effet reste réglé dans Deck (**Rien** pour le cacher). Quand l'utilisateur le change, Deck envoie un `FA 10`, qui met fin à l'image en cours, puis une image vide (`FA 01 00 00`), qui la réaffiche pendant 3 s : renvoie ton image toutes les une ou deux secondes, même si ses couleurs ne changent pas.
+- Ne touche pas à `FA 11` : il écrit en flash, par-dessus l'éclairage enregistré par Deck.
+
 ## Compiler
 Prérequis :
 1. Compilateur JieLi PI32 installé dans `C:\JL` (sous Linux, dans `~/.wine/drive_c/JL` ; l'installateur officiel peut aussi être extrait avec `innoextract`).

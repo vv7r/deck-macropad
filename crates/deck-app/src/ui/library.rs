@@ -36,8 +36,6 @@ fn add_to_library(app: &mut DeckApp, files: impl IntoIterator<Item = PathBuf>) -
 }
 
 pub fn page(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
-    super::page_top(app, ui, p, tr!("Sons", "Sounds"), "");
-
     // Add files / a folder, and search — Ajouter des fichiers / un dossier, et rechercher.
     let search_id = ui.make_persistent_id("library_search");
     let mut search: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();

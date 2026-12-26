@@ -323,7 +323,7 @@ mod imp {
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
             WM_INPUT => {
-                if let Some(ev) = read_input(lparam as HRAWINPUT) {
+                for ev in read_input(lparam as HRAWINPUT) {
                     send(InputMessage::Event(ev));
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -426,12 +426,17 @@ mod imp {
         (path, is_deck, deck_filter)
     }
 
-    unsafe fn read_input(h: HRAWINPUT) -> Option<RawEvent> {
+    /// The events of one message: several when reports of a HID device came close together (each knob notch
+    /// sends two).
+    ///
+    /// Les événements d'un message : plusieurs quand des rapports d'un périphérique HID se sont suivis de près
+    /// (chaque cran de potentiomètre en envoie deux).
+    unsafe fn read_input(h: HRAWINPUT) -> Vec<RawEvent> {
         let header_size = std::mem::size_of::<RAWINPUTHEADER>() as u32;
         let mut size: u32 = 0;
         GetRawInputData(h, RID_INPUT, std::ptr::null_mut(), &mut size, header_size);
         if size == 0 {
-            return None;
+            return Vec::new();
         }
         let mut stack_buf = [0u64; 16];
         let mut heap_buf: Vec<u64>;
@@ -443,7 +448,7 @@ mod imp {
         };
         let got = GetRawInputData(h, RID_INPUT, ptr, &mut size, header_size);
         if got == u32::MAX || got == 0 {
-            return None;
+            return Vec::new();
         }
         let raw = &*(ptr as *const RAWINPUT);
         let device = raw.header.hDevice as isize;
@@ -455,27 +460,27 @@ mod imp {
             if bf & 0x0FFF == 0 {
                 let (_, _, deck_filter) = lookup_device(device, false);
                 if deck_filter {
-                    return None;
+                    return Vec::new();
                 }
             }
         }
 
         let (path, is_deck, deck_filter) = lookup_device(device, false);
         if deck_filter && !is_deck && dw_type != RIM_TYPEKEYBOARD {
-            return None;
+            return Vec::new();
         }
 
-        let (kind, payload) = match dw_type {
+        let (kind, payloads) = match dw_type {
             t if t == RIM_TYPEKEYBOARD => {
                 let k = raw.data.keyboard;
                 (
                     RawKind::Keyboard,
-                    RawPayload::Keyboard {
+                    vec![RawPayload::Keyboard {
                         vkey: k.VKey,
                         make_code: k.MakeCode,
                         flags: k.Flags,
                         down: k.Flags & 1 == 0,
-                    },
+                    }],
                 )
             }
             t if t == RIM_TYPEMOUSE => {
@@ -486,13 +491,13 @@ mod imp {
                 let hwheel = if bf & 0x800 != 0 { bd } else { 0 };
                 (
                     RawKind::Mouse,
-                    RawPayload::Mouse {
+                    vec![RawPayload::Mouse {
                         button_flags: bf & 0x3FF,
                         wheel,
                         hwheel,
                         dx: m.lLastX,
                         dy: m.lLastY,
-                    },
+                    }],
                 )
             }
             t if t == RIM_TYPEHID => {
@@ -501,13 +506,15 @@ mod imp {
                 let count = hid.dwCount as usize;
                 let start = hid.bRawData.as_ptr();
                 let all = std::slice::from_raw_parts(start, each * count);
-                let (page, usage) = hid_usage(device);
-                let data = all.get(..each).unwrap_or(all).to_vec();
-                (RawKind::Hid, RawPayload::Hid { usage_page: page, usage, data })
+                let (usage_page, usage) = hid_usage(device);
+                let report = |data: &[u8]| RawPayload::Hid { usage_page, usage, data: data.to_vec() };
+                (RawKind::Hid, all.chunks_exact(each.max(1)).map(report).collect())
             }
-            _ => return None,
+            _ => return Vec::new(),
         };
-        Some(RawEvent { at: Instant::now(), device, device_path: path, is_deck, kind, payload })
+        let at = Instant::now();
+        let event = |payload| RawEvent { at, device, device_path: path.clone(), is_deck, kind, payload };
+        payloads.into_iter().map(event).collect()
     }
 
     fn hid_usage(device: isize) -> (u16, u16) {
@@ -546,8 +553,12 @@ mod imp {
 
     // ioctl to read input_id: _IOR('E', 0x02, struct input_id) = 0x80084502 / ioctl de lecture d'input_id
     const EVIOCGID: libc::c_ulong = 0x8008_4502;
+    const EV_SYN: u16 = 0x00;
     const EV_KEY: u16 = 0x01;
     const EV_REL: u16 = 0x02;
+    const EV_MSC: u16 = 0x04;
+    const SYN_REPORT: u16 = 0;
+    const MSC_SCAN: u16 = 4;
 
     #[repr(C)]
     #[derive(Default)]
@@ -565,6 +576,17 @@ mod imp {
         type_: u16,
         code: u16,
         value: i32,
+    }
+
+    /// What one report of the deck said, gathered until the kernel closes it (SYN_REPORT).
+    ///
+    /// Ce qu'un rapport du deck a dit, réuni jusqu'à ce que le noyau le termine (SYN_REPORT).
+    #[derive(Default)]
+    struct Report {
+        /// HID usage of the next key event, page in the high half / Usage HID du prochain événement de touche, page en poids fort.
+        scan: u32,
+        /// Media code held after this report (0 = none) / Code multimédia maintenu après ce rapport (0 = aucun).
+        media: Option<u16>,
     }
 
     pub struct RawInputListener {
@@ -605,6 +627,7 @@ mod imp {
 
     fn run_evdev(tx: Sender<InputMessage>, wake: Box<dyn Fn() + Send>, stop: Arc<AtomicBool>) {
         let mut open_fds: HashMap<String, libc::c_int> = HashMap::new();
+        let mut reports: HashMap<String, Report> = HashMap::new();
         let mut last_scan = Instant::now() - Duration::from_secs(10);
         let mut warned_perm = false;
 
@@ -688,6 +711,7 @@ mod imp {
                 if pfd.revents & libc::POLLIN == 0 {
                     continue;
                 }
+                let report = reports.entry(path.clone()).or_default();
                 let mut ev: InputEvent = unsafe { std::mem::zeroed() };
                 let ev_sz = std::mem::size_of::<InputEvent>();
                 loop {
@@ -698,7 +722,7 @@ mod imp {
                         }
                         break;
                     }
-                    if let Some(raw_ev) = translate_evdev(&ev, pfd.fd as isize, path) {
+                    if let Some(raw_ev) = translate_evdev(&ev, pfd.fd as isize, path, report) {
                         let _ = tx.send(InputMessage::Event(raw_ev));
                         wake();
                     }
@@ -706,6 +730,7 @@ mod imp {
             }
             if !dead.is_empty() {
                 for p in dead {
+                    reports.remove(&p);
                     if let Some(fd) = open_fds.remove(&p) {
                         unsafe { libc::close(fd) };
                     }
@@ -720,9 +745,28 @@ mod imp {
         }
     }
 
-    fn translate_evdev(ev: &InputEvent, dev: isize, path: &str) -> Option<RawEvent> {
+    fn translate_evdev(ev: &InputEvent, dev: isize, path: &str, report: &mut Report) -> Option<RawEvent> {
         let tag = format!("{path} ({DECK_VID:04X}:{DECK_PID:04X})");
         match ev.type_ {
+            EV_MSC if ev.code == MSC_SCAN => {
+                report.scan = ev.value as u32;
+                None
+            }
+            EV_SYN if ev.code == SYN_REPORT => {
+                let held = report.media.take()?;
+                Some(RawEvent {
+                    at: Instant::now(),
+                    device: dev,
+                    device_path: tag,
+                    is_deck: true,
+                    kind: RawKind::Hid,
+                    payload: RawPayload::Hid {
+                        usage_page: 0x0C,
+                        usage: 0x01,
+                        data: vec![0x01, (held & 0xFF) as u8, (held >> 8) as u8],
+                    },
+                })
+            }
             EV_KEY => {
                 // value: 0 = release, 1 = press, 2 = autorepeat (ignore repeat) /
                 // value : 0 = relâchement, 1 = appui, 2 = répétition auto (ignorée)
@@ -730,20 +774,20 @@ mod imp {
                     return None;
                 }
                 let down = ev.value != 0;
-                if let Some(consumer) = evdev_to_consumer(ev.code) {
-                    let data = if down {
-                        vec![0x01, (consumer & 0xFF) as u8, (consumer >> 8) as u8]
+                // The kernel gives the HID usage first: the app's codes have no key of their own (KEY_UNKNOWN).
+                // Le noyau donne d'abord l'usage HID : les codes de l'appli n'ont pas de touche à eux (KEY_UNKNOWN).
+                let scan = std::mem::take(&mut report.scan);
+                let media = if scan >> 16 == 0x0C { Some(scan as u16) } else { evdev_to_consumer(ev.code) };
+                if let Some(usage) = media {
+                    // One code replacing another gives a release and a press in the same report: keep the press.
+                    // Un code qui en remplace un autre donne un relâchement et un appui dans le même rapport :
+                    // on garde l'appui.
+                    if down {
+                        report.media = Some(usage);
                     } else {
-                        vec![0x01, 0, 0]
-                    };
-                    return Some(RawEvent {
-                        at: Instant::now(),
-                        device: dev,
-                        device_path: tag,
-                        is_deck: true,
-                        kind: RawKind::Hid,
-                        payload: RawPayload::Hid { usage_page: 0x0C, usage: 0x01, data },
-                    });
+                        report.media.get_or_insert(0);
+                    }
+                    return None;
                 }
                 let vkey = evdev_to_vk(ev.code)?;
                 Some(RawEvent {
@@ -825,6 +869,51 @@ mod imp {
             49 => b'N' as u16, 50 => b'M' as u16,
             _ => return None,
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::mapping::{code_of, Decoded, Decoder, Mapping};
+        use crate::model::{Control, KnobAction};
+
+        /// Events of the kernel's hid-input when the deck's media code goes from `from` to `to` (0 = none):
+        /// it has no key for the app's codes, and only tells them apart by their HID usage.
+        ///
+        /// Événements de hid-input, dans le noyau, quand le code multimédia du deck passe de `from` à `to`
+        /// (0 = aucun) : il n'a pas de touche pour les codes de l'appli, et ne les distingue que par leur usage HID.
+        fn report(from: u16, to: u16) -> Vec<InputEvent> {
+            const KEY_UNKNOWN: u16 = 240;
+            let ev = |type_, code, value| InputEvent { tv_sec: 0, tv_usec: 0, type_, code, value };
+            let key = |usage: u16, down| [ev(EV_MSC, MSC_SCAN, 0x0C_0000 | usage as i32), ev(EV_KEY, KEY_UNKNOWN, down)];
+            let released = [(from, 0), (to, 1)].into_iter().filter(|(usage, _)| *usage != 0);
+            released.flat_map(|(usage, down)| key(usage, down)).chain([ev(EV_SYN, SYN_REPORT, 0)]).collect()
+        }
+
+        #[test]
+        fn the_apps_codes_are_read_without_a_key_of_their_own() {
+            let (key, turn) = (Control::Key(4), Control::Knob(1, KnobAction::Cw));
+            let (k, t) = (code_of(key), code_of(turn));
+            let (mapping, mut decoder, mut state) = (Mapping::debug_preset(), Decoder::default(), Report::default());
+            let mut got = Vec::new();
+            // Key down, a notch while it is held, key up, volume up / Touche enfoncée, un cran pendant ce temps,
+            // touche relâchée, volume +.
+            for (from, to) in [(0, k), (k, t), (t, k), (k, 0), (0, 0xE9), (0xE9, 0)] {
+                for ev in report(from, to) {
+                    if let Some(ev) = translate_evdev(&ev, 0, "", &mut state) {
+                        got.extend(decoder.feed(&ev, &mapping));
+                    }
+                }
+            }
+            let got: Vec<_> = got
+                .into_iter()
+                .map(|d| match d {
+                    Decoded::Control(e) => (Some(e.control), e.pressed),
+                    Decoded::Unknown(_) => (None, true),
+                })
+                .collect();
+            assert_eq!(got, [(Some(key), true), (Some(turn), true), (Some(turn), false), (Some(key), false), (None, true)]);
+        }
     }
 }
 
@@ -1115,7 +1204,8 @@ mod imp {
                     }
                 }
                 0x0C => {
-                    if usage <= 1 {
+                    // 0x2FF: last code the deck can send / dernier code que le deck peut envoyer.
+                    if usage <= 1 || usage > 0x2FF {
                         return;
                     }
                     let u = if iv != 0 { usage } else { 0 };
@@ -1183,6 +1273,16 @@ mod imp {
             })
             .collect();
         events.sort_by_key(|&(r, rank, _)| (r, rank));
+        // One media code replacing another gives a release and a press in the same report: keep the press, as
+        // the report holds a single code. / Un code multimédia qui en remplace un autre donne un relâchement et
+        // un appui dans le même rapport : on garde l'appui, puisque le rapport ne contient qu'un code.
+        let media = |ev: &RawEvent| match &ev.payload {
+            RawPayload::Hid { data, .. } => Some(crate::mapping::consumer_usage(data)),
+            _ => None,
+        };
+        let replaced: Vec<usize> =
+            events.iter().filter(|(_, _, ev)| media(ev).is_some_and(|u| u != 0)).map(|&(r, _, _)| r).collect();
+        events.retain(|(r, _, ev)| media(ev) != Some(0) || !replaced.contains(r));
         for (_, _, ev) in events {
             let _ = c.tx.send(InputMessage::Event(ev));
         }

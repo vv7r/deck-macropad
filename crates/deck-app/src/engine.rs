@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
-use deck_core::mapping::{modifier_bit, Decoded, Decoder, Signature};
+use deck_core::mapping::{control_of, current_signature, modifier_bit, ControlEvent, Decoded, Decoder, Signature};
 use deck_core::model::{Control, KnobAction};
 use deck_core::rawinput::{InputMessage, RawEvent, RawPayload};
 
@@ -37,6 +37,10 @@ pub struct Live {
     /// Dernier volume connu de la cible sélectionnée, par potentiomètre.
     pub knob_level: [Option<VolumeState>; 2],
     pub last_unknown: Option<(Signature, Instant)>,
+    /// The last code received is one of an earlier version, which presses Ctrl, Shift or Alt: a game sees them.
+    ///
+    /// Le dernier code reçu vient d'une version précédente, et appuie sur Ctrl, Maj ou Alt : un jeu les voit.
+    pub former_codes: bool,
     pub errors: VecDeque<(Instant, String)>,
     pub device_changed: bool,
     /// Signatures received while calibrating (the wizard consumes them).
@@ -78,6 +82,10 @@ pub struct Shared {
     pub config: RwLock<Config>,
     pub live: Mutex<Live>,
     pub capture: Mutex<Capture>,
+    /// Link to the custom deck firmware, kept open to show the volume on the keys.
+    ///
+    /// Lien vers le firmware personnalisé du deck, gardé ouvert pour afficher le volume sur les touches.
+    pub volume_link: Mutex<Option<deck_core::firmware::Link>>,
 }
 
 pub struct Engine {
@@ -91,10 +99,9 @@ pub struct Engine {
     /// Variation de volume pas encore appliquée, par potentiomètre (les crans sont regroupés pour ménager le périphérique).
     pending: [f32; 2],
     last_flush: Instant,
-    /// Link to the custom deck firmware (volume shown on the keys), with the last detection time.
+    /// Last time the custom deck firmware was looked for, to show the volume on the keys.
     ///
-    /// Lien vers le firmware personnalisé du deck (volume affiché sur les touches), avec l'instant de la dernière détection.
-    fx_link: Option<deck_core::firmware::Link>,
+    /// Dernière recherche du firmware personnalisé du deck, pour afficher le volume sur les touches.
     fx_checked: Option<Instant>,
 }
 
@@ -119,7 +126,6 @@ impl Engine {
             decoder: Decoder::default(),
             pending: [0.0; 2],
             last_flush: Instant::now(),
-            fx_link: None,
             fx_checked: None,
         };
         std::thread::Builder::new()
@@ -189,6 +195,10 @@ impl Engine {
         let mapping = self.shared.config.read().unwrap().mapping();
         let calibrating = self.shared.calibrating.load(std::sync::atomic::Ordering::SeqCst);
         for d in self.decoder.feed(ev, &mapping) {
+            let (Decoded::Control(ControlEvent { signature, .. }) | Decoded::Unknown(signature)) = d;
+            if let Some(written_for) = control_of(signature) {
+                self.shared.live.lock().unwrap().former_codes = signature != current_signature(written_for);
+            }
             match d {
                 Decoded::Control(ce) => {
                     {
@@ -204,7 +214,7 @@ impl Engine {
                         }
                     }
                     if ce.pressed && !calibrating {
-                        self.run(ce.control);
+                        self.run(ce);
                     }
                 }
                 Decoded::Unknown(sig) => {
@@ -220,16 +230,16 @@ impl Engine {
         (self.wake)();
     }
 
-    fn run(&mut self, control: Control) {
-        match control {
-            Control::Key(k) => self.run_key(k),
+    fn run(&mut self, ce: ControlEvent) {
+        match ce.control {
+            Control::Key(k) => self.run_key(k, ce.signature),
             Control::Knob(n, KnobAction::Ccw) => self.turn(n, -1.0),
             Control::Knob(n, KnobAction::Cw) => self.turn(n, 1.0),
             Control::Knob(n, KnobAction::Press) => self.next_target(n),
         }
     }
 
-    fn run_key(&mut self, k: u8) {
+    fn run_key(&mut self, k: u8, code: Signature) {
         let (action, sound_cfg) = {
             let c = self.shared.config.read().unwrap();
             (c.keys[k as usize].action.clone(), c.sound.clone())
@@ -248,7 +258,8 @@ impl Engine {
                 });
             }
             KeyAction::Shortcut { shortcut } => {
-                if let Err(e) = shortcut.send() {
+                let deck_mods = if let Signature::Key { mods, .. } = code { mods } else { 0 };
+                if let Err(e) = shortcut.send(deck_mods) {
                     self.shared.live.lock().unwrap().error(trf!("raccourci {shortcut} : {e}", "shortcut {shortcut}: {e}"));
                 }
             }
@@ -375,24 +386,26 @@ impl Engine {
     ///
     /// Firmware personnalisé du deck : affiche le volume sous forme de barre sur les LED des touches (en RAM uniquement, sans usure de la flash).
     fn volume_on_keys(&mut self, color: Rgb, state: Option<VolumeState>) {
-        let fx = self.shared.config.read().unwrap().led.fx.clone();
-        if !fx.volume_on_keys {
+        let led = self.shared.config.read().unwrap().led.clone();
+        let fx = led.fx;
+        if led.external || !fx.volume_on_keys {
             return;
         }
         let base = if fx.volume_target_color { color } else { fx.volume_color };
         let color: Rgb = std::array::from_fn(|i| (base[i] as u16 * fx.volume_brightness as u16 / 255) as u8);
         let Some(s) = state else { return };
-        if self.fx_link.is_none() && self.fx_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+        let mut volume_link = self.shared.volume_link.lock().unwrap();
+        if volume_link.is_none() && self.fx_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.fx_checked = Some(Instant::now());
-            self.fx_link = deck_core::device::new_api()
+            *volume_link = deck_core::device::new_api()
                 .ok()
                 .and_then(|api| deck_core::firmware::Link::open(&api).ok())
                 .filter(|l| matches!(l.info(), Ok(Some(_))));
         }
-        let Some(link) = &self.fx_link else { return };
+        let Some(link) = volume_link.as_ref() else { return };
         let frame = deck_core::firmware::volume_frame(s.level, color, s.muted);
         if link.send(&deck_core::firmware::cmd_live_for(&frame, fx.volume_hold_ms)).is_err() {
-            self.fx_link = None; // unplugged or replaced: detect again later / débranché ou remplacé : redétecter plus tard
+            *volume_link = None; // unplugged or replaced: detect again later / débranché ou remplacé : redétecter plus tard
         }
     }
 

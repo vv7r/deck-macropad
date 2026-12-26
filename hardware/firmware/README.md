@@ -21,6 +21,12 @@ Extended `03 FA …` commands on vendor interface `MI_00` (see `crates/deck-core
 
 Hardware pinout & Bluetooth/battery PCB notes: [`../testfw/PINOUT.md`](../testfw/PINOUT.md). LED output uses gamma 2.2 correction.
 
+## Driving the LEDs from another app
+First turn on **Lighting → Let another app control the LEDs** in Deck, otherwise both apps write to the same LEDs. Then, from the other app:
+- Stream `FA 01 <start> <count> <r g b>…` frames (LED 0 = key with protocol ID 1). They stay in RAM, and the lighting set in Deck comes back by itself when they stop. Bytes 61–62 of the report (report ID `03` = byte 0, little endian) say how many ms a frame lasts when no other one follows; `0` = 3 s. `FA 02` ends them at once.
+- The deck draws its press effect over everything, live frames included, and that effect stays set in Deck (**None** to hide it). When the user changes it, Deck sends one `FA 10`, which ends the current live frame, then an empty frame (`FA 01 00 00`), which shows it again for 3 s: send your frame again every second or two, even when its colours do not change.
+- Leave `FA 11` alone: it writes to the flash, over the lighting saved by Deck.
+
 ## Build
 Prerequisites:
 1. JieLi PI32 toolchain installed in `C:\JL` (on Linux, inside `~/.wine/drive_c/JL`; the official installer can also be extracted with `innoextract`).

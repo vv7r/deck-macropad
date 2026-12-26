@@ -188,8 +188,8 @@ fn checklist(app: &mut DebugApp, ui: &mut egui::Ui) {
         if ui
             .button(tr!("Mapping preset debug", "Debug preset mapping"))
             .on_hover_text(tr!(
-                "Ctrl+Shift+F13–F24 pour les touches, Ctrl+Alt+Shift+F13–F18 pour les potentiomètres",
-                "Ctrl+Shift+F13–F24 for the keys, Ctrl+Alt+Shift+F13–F18 for the knobs"
+                "Codes multimédia 0x120–0x12B pour les touches, 0x130–0x135 pour les potentiomètres (et ceux des versions précédentes)",
+                "Media codes 0x120–0x12B for the keys, 0x130–0x135 for the knobs (and those of earlier versions)"
             ))
             .clicked()
         {

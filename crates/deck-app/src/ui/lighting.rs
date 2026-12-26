@@ -43,15 +43,16 @@ fn color_name(c: LedColorCfg) -> &'static str {
     }
 }
 
-pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
-    let fw = app.fw.is_some();
-    super::page_top(app, ui, p, tr!("Éclairage", "Lighting"), "");
+/// Gallery of the effects (custom firmware) or of the modes (original one).
+///
+/// Galerie des effets (firmware maison) ou des modes (firmware d'origine).
+fn effects(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     let w = ui.available_width();
     let per_row = if w > 760.0 { 5 } else if w > 480.0 { 3 } else { 2 };
     let gap = 12.0;
     let card_w = ((w - gap * (per_row as f32 - 1.0)) / per_row as f32).floor();
     let card_h = 78.0;
-    if fw {
+    if app.fw.is_some() {
         let fx = app.config.led.fx.clone();
         let mut chosen = None;
         grid(ui, FxEffect::ALL.len(), per_row, card_w, card_h, gap, |ui, i| {
@@ -80,6 +81,14 @@ pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
             app.config.led.mode = m;
         }
     }
+}
+
+pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
+    let fw = app.fw.is_some();
+    // LEDs left to another app: the page keeps its layout; only the press effect is not greyed out.
+    // LED laissées à une autre appli : la page garde sa disposition ; seul l'effet à l'appui n'est pas grisé.
+    let external = app.config.led.external;
+    ui.add_enabled_ui(!external, |ui| effects(app, ui, p));
     ui.add_space(16.0);
     let mut tips = vec![if fw {
         tr!("Calculé par le deck : l'éclairage tourne même appli fermée.", "Computed by the deck: the lighting keeps running with the app closed.")
@@ -94,10 +103,24 @@ pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
         ));
     }
     let h = if app.config.ui.orientation.is_landscape() { 330.0 } else { 520.0 };
-    let w = ui.available_width();
-    preview(app, ui, p, w.min(620.0), h);
+    // 36 = side margins of the card, so it lines up with the ones above / 36 = marges de la carte, pour l'aligner sur celles du dessus.
+    let w = ui.available_width() - 36.0;
+    ui.add_enabled_ui(fw || !external, |ui| preview(app, ui, p, w.min(620.0), h));
     ui.add_space(8.0);
-    status(app, ui);
+    status(app, ui, p);
+    if external {
+        tips = vec![tr!(
+            "Le deck garde son dernier éclairage tant que l'autre appli ne l'a pas changé.",
+            "The deck keeps its last lighting until the other app changes it."
+        )];
+        if fw {
+            tips.push(tr!(
+                "L'effet à l'appui se règle toujours ici : le deck le joue par-dessus les couleurs de l'autre appli.",
+                "The press effect is still set here: the deck plays it over the other app's colours."
+            ));
+            tips.push(tr!("Clique une touche de l'aperçu pour le voir.", "Click a key in the preview to see it."));
+        }
+    }
     widgets::tips(ui, p, &tips);
 }
 
@@ -254,8 +277,15 @@ fn paint_original(painter: &egui::Painter, r: Rect, m: LedModeCfg, color: Rgb) {
 /// Result of the last write to the deck.
 ///
 /// Résultat du dernier envoi au deck.
-fn status(app: &DeckApp, ui: &mut egui::Ui) {
-    if !app.device_connected {
+fn status(app: &DeckApp, ui: &mut egui::Ui, p: &Palette) {
+    if app.config.led.external {
+        let t = if app.fw.is_some() {
+            tr!("LED laissées à une autre appli : Deck ne garde que l'effet à l'appui.", "LEDs left to another app: Deck only keeps the press effect.")
+        } else {
+            tr!("LED laissées à une autre appli : Deck n'y touche plus.", "LEDs left to another app: Deck leaves them alone.")
+        };
+        ui.label(RichText::new(t).color(p.text_dim));
+    } else if !app.device_connected {
         ui.label(RichText::new(tr!("Deck non branché : l'éclairage sera envoyé dès qu'il le sera.", "Deck not plugged in: the lighting will be sent as soon as it is.")).color(WARN));
         return;
     }
@@ -276,9 +306,28 @@ fn status(app: &DeckApp, ui: &mut egui::Ui) {
 }
 
 pub fn side(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
+    // First, since it decides whether the settings below apply.
+    // En premier, puisqu'il décide si les réglages du dessous s'appliquent.
+    widgets::section(ui, p, tr!("Contrôle des LED", "LED control"));
+    ui.add_space(6.0);
+    widgets::toggle(ui, p, &mut app.config.led.external, tr!("Laisser les LED à une autre appli", "Let another app control the LEDs"));
+    ui.add_space(14.0);
+    let deck_drives = !app.config.led.external;
     if app.fw.is_none() {
-        return side_original(app, ui, p);
+        ui.add_enabled_ui(deck_drives, |ui| side_original(app, ui, p));
+        return;
     }
+    ui.add_enabled_ui(deck_drives, |ui| side_effect(app, ui, p));
+    ui.add_space(14.0);
+    side_press(&mut app.config.led.fx, ui, p); // drawn by the deck over anything / dessiné par le deck par-dessus tout
+    ui.add_space(14.0);
+    ui.add_enabled_ui(deck_drives, |ui| side_volume(&mut app.config.led.fx, ui, p));
+}
+
+/// Settings of the background effect (custom firmware).
+///
+/// Réglages de l'effet de fond (firmware maison).
+fn side_effect(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     let effect = app.config.led.fx.effect;
     ui.horizontal(|ui| {
         widgets::section(ui, p, effect.labels().0);
@@ -347,9 +396,12 @@ pub fn side(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
         widgets::field_label(ui, p, &trf!("Luminosité · {:.0} %", "Brightness · {:.0} %", fx.brightness as f32 / 2.55));
         ui.add(egui::Slider::new(&mut fx.brightness, 8..=255).show_value(false));
     }
+}
 
-    // Press effect / Effet à l'appui.
-    ui.add_space(14.0);
+/// Settings of the press effect (custom firmware).
+///
+/// Réglages de l'effet à l'appui (firmware maison).
+fn side_press(fx: &mut FxConfig, ui: &mut egui::Ui, p: &Palette) {
     widgets::section(ui, p, tr!("À l'appui", "On key press"));
     ui.add_space(6.0);
     let labels: Vec<&str> = FxPress::ALL.iter().map(|x| x.labels().0).collect();
@@ -373,9 +425,12 @@ pub fn side(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
         widgets::field_label(ui, p, &trf!("Luminosité · {:.0} %", "Brightness · {:.0} %", fx.press_brightness as f32 / 2.55));
         ui.add(egui::Slider::new(&mut fx.press_brightness, 8..=255).show_value(false));
     }
+}
 
-    // Volume on the keys / Volume affiché sur les touches.
-    ui.add_space(14.0);
+/// Settings of the volume bar shown on the keys (custom firmware).
+///
+/// Réglages de la barre de volume affichée sur les touches (firmware maison).
+fn side_volume(fx: &mut FxConfig, ui: &mut egui::Ui, p: &Palette) {
     widgets::section(ui, p, tr!("Volume sur les touches", "Volume on the keys"));
     ui.add_space(6.0);
     widgets::toggle(ui, p, &mut fx.volume_on_keys, tr!("Afficher en tournant un potentiomètre", "Show while turning a knob"));
@@ -385,7 +440,7 @@ pub fn side(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
             fx.volume_target_color = i == 0;
         }
         if fx.volume_target_color {
-            widgets::hint(ui, p, tr!("La couleur de l'appli ou de la sortie réglée, comme l'overlay.", "The colour of the app or output being set, like the overlay."));
+            widgets::hint(ui, p, tr!("La couleur de l'appli ou de la sortie réglée.", "The colour of the app or output being set."));
         } else {
             widgets::color_row(ui, p, &mut fx.volume_color);
         }

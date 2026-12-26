@@ -156,8 +156,10 @@ pub fn cmd_key_colors(colors: &[[u8; 3]]) -> Vec<Vec<u8>> {
 }
 
 /// One live frame (all LEDs from 0). The firmware falls back to its effect 3 s after the last frame.
+/// No colours at all: the frame the deck still holds is shown again.
 ///
 /// Une image en direct (toutes les LEDs à partir de 0). Le firmware reprend son effet 3 s après la dernière image.
+/// Sans aucune couleur : l'image que le deck a encore en mémoire est réaffichée.
 pub fn cmd_live(colors: &[[u8; 3]]) -> Vec<u8> {
     let n = colors.len().min(LED_COUNT);
     let mut p = vec![0xFA, 0x01, 0, n as u8];
@@ -193,6 +195,29 @@ pub fn cmd_save() -> Vec<u8> {
 /// Redémarre le deck dans son mode de mise à jour USB (UBOOT), pour flasher un nouveau firmware.
 pub fn cmd_reboot_to_update() -> Vec<u8> {
     vec![0xFA, 0xF0, 0x55, 0xAA]
+}
+
+/// Change the effects while another program draws on the LEDs with live frames. The command ends the
+/// current frame, and the deck's own effect would show until the next one, up to a few seconds later for
+/// a still colour. The deck still holds that frame, so it is called back at once, for 3 s.
+///
+/// Change les effets pendant qu'un autre programme dessine sur les LED avec des images en direct. La
+/// commande met fin à l'image en cours, et l'effet du deck se verrait jusqu'à la suivante, parfois
+/// plusieurs secondes après pour une couleur fixe. Le deck a encore cette image en mémoire : on la
+/// rappelle aussitôt, pour 3 s.
+pub fn change_effect_under_live(api: &HidApi, params: &EffectParams) -> Result<()> {
+    // With no other program there, the frame the deck holds is an old one (asked before opening it here).
+    // Sans autre programme, l'image que le deck a en mémoire est ancienne (demandé avant de l'ouvrir ici).
+    let shared = crate::device::opened_elsewhere(api);
+    let link = Link::open(api)?;
+    if shared {
+        link.wait_redraw();
+    }
+    link.send(&cmd_effect(params))?;
+    if shared {
+        link.send(&cmd_live(&[]))?;
+    }
+    Ok(())
 }
 
 /// An open handle on the deck's vendor interface.
@@ -232,6 +257,21 @@ impl Link {
             let i = parse_info(&r);
             ((i.major, i.minor) >= (1, 5)).then(|| u32::from_le_bytes([r[17], r[18], r[19], r[20]]))
         }))
+    }
+
+    /// Wait until the deck has just redrawn its LEDs (every 20 ms, firmware ≥ 1.5), so that the next
+    /// two commands both arrive before it draws them again.
+    ///
+    /// Attend que le deck vienne de redessiner ses LED (toutes les 20 ms, firmware ≥ 1.5), pour que les
+    /// deux commandes suivantes arrivent toutes les deux avant qu'il ne les redessine.
+    fn wait_redraw(&self) {
+        let tick = || self.effect_ticks().ok().flatten();
+        let Some(now) = tick() else { return };
+        for _ in 0..20 {
+            if tick() != Some(now) {
+                return;
+            }
+        }
     }
 
     fn query_info(&self) -> Result<Option<[u8; 65]>> {
@@ -304,6 +344,9 @@ mod tests {
         assert_eq!(kc.len(), 1);
         assert_eq!(&kc[0][..7], &[0xFA, 0x12, 0, 12, 9, 8, 7]);
         assert_eq!(cmd_live(&[[1, 1, 1]; 20]).len(), 4 + 3 * LED_COUNT);
+        // Shows the last frame again: no LED to change, default duration.
+        // Réaffiche la dernière image : aucune LED à changer, durée par défaut.
+        assert_eq!(frame(&cmd_live(&[]))[..6], [0x03, 0xFA, 0x01, 0, 0, 0]);
         // The hold time lands on bytes 61-62 of the report (after the report ID) /
         // La durée de maintien tombe sur les octets 61-62 du rapport (après le report ID)
         let f = frame(&cmd_live_for(&[[1, 1, 1]; 16], 1500));

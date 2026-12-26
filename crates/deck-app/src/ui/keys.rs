@@ -16,8 +16,6 @@ use crate::config::{FxEffect, KeyAction};
 use crate::shortcut::Shortcut;
 
 pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
-    super::page_top(app, ui, p, tr!("Touches", "Keys"), "");
-
     // The deck sends codes the app does not know: the vendor configuration is still on it.
     // Le deck envoie des codes inconnus de l'appli : la configuration d'usine est encore active.
     let unknown = app.live.last_unknown;
@@ -56,17 +54,21 @@ pub fn center(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
     };
-    let tips = [
+    let mut tips = vec![
             tr!("Clique une touche pour la modifier dans l'inspecteur.", "Click a key to edit it in the inspector."),
             tr!(
                 "Glisse une touche sur une autre : leurs actions, leurs noms et leurs couleurs s'échangent.",
                 "Drag a key onto another one: their actions, names and colours are swapped."
             ),
-            tr!(
-                "Le deck envoie Ctrl+Maj+F13–F24 pour les touches et Ctrl+Alt+Maj+F13–F18 pour les potentiomètres, jamais une touche F seule (le système en réserve, comme F14/F15 pour la luminosité sur Mac) : l'appli les reconnaît dans n'importe quelle fenêtre.",
-                "The deck sends Ctrl+Shift+F13–F24 for the keys and Ctrl+Alt+Shift+F13–F18 for the knobs, never a bare F-key (the system reserves some, like F14/F15 for brightness on a Mac): the app recognises them in any window."
-            ),
     ];
+    // Not true of the codes of an earlier version (see super::codes_strip).
+    // Faux pour les codes d'une version précédente (voir super::codes_strip).
+    if !app.live.former_codes {
+        tips.push(tr!(
+            "Le deck envoie des codes multimédia que rien d'autre n'utilise : l'appli les reconnaît dans n'importe quelle fenêtre, et les jeux ne les voient pas.",
+            "The deck sends media codes nothing else uses: the app recognises them in any window, and games do not see them."
+        ));
+    }
     let (w, h) = super::deck_card_size(app, ui.available_width() - 36.0);
     deck_card(app, ui, w, h);
     widgets::tips(ui, p, &tips);
@@ -182,7 +184,16 @@ pub fn inspector(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
         ui.separator();
         ui.add_space(6.0);
         widgets::field_label(ui, p, tr!("Couleur de la touche", "Key colour"));
-        if app.config.led.fx.effect == FxEffect::PerKey {
+        if app.config.led.external {
+            widgets::hint(
+                ui,
+                p,
+                tr!(
+                    "Les LED sont laissées à une autre appli (réglage de la page Éclairage).",
+                    "The LEDs are left to another app (setting on the Lighting page)."
+                ),
+            );
+        } else if app.config.led.fx.effect == FxEffect::PerKey {
             if let Some(c) = app.config.led.fx.key_colors.get_mut(idx) {
                 widgets::color_row(ui, p, c);
             }

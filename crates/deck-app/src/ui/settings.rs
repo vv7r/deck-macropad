@@ -23,7 +23,6 @@ fn column<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 pub fn overlay(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     column(ui, |ui| {
-        widgets::page_header(ui, p, "Overlay", "");
         let mut test = false;
         let mut changed = false;
         widgets::card(ui, p, |ui| {
@@ -108,7 +107,6 @@ pub fn overlay(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
 
 pub fn device(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     column(ui, |ui| {
-        widgets::page_header(ui, p, tr!("Appareil", "Device"), "");
         widgets::card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 if app.device_connected {
@@ -190,8 +188,6 @@ pub fn device(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
 /// Page « Paramètres » : langue, couleurs, orientation, démarrage automatique.
 pub fn settings(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     column(ui, |ui| {
-        widgets::page_header(ui, p, tr!("Paramètres", "Settings"), "");
-
         widgets::card_titled(ui, p, &format!("{}  {}", icon::LANGUAGE, tr!("Langue", "Language")), |ui| {
             use crate::i18n::Lang;
             let current = match app.config.ui.language {
@@ -294,7 +290,6 @@ pub fn settings(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
 /// Page « À propos ».
 pub fn about(_app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     column(ui, |ui| {
-        widgets::page_header(ui, p, tr!("À propos", "About"), "");
         widgets::hero(ui, p, |ui| {
             ui.label(RichText::new(concat!("Deck ", env!("CARGO_PKG_VERSION"))).font(theme::heading(24.0)).color(Color32::WHITE));
             ui.label(
@@ -341,7 +336,6 @@ pub fn about(_app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
 /// Page « Profils » : lister, renommer, activer, dupliquer, supprimer.
 pub fn profiles(app: &mut DeckApp, ui: &mut egui::Ui, p: &Palette) {
     column(ui, |ui| {
-        widgets::page_header(ui, p, tr!("Profils", "Profiles"), "");
         enum Act {
             Activate(usize),
             Duplicate(usize),

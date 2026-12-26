@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::audio::{self, VolumeState};
-use crate::config::{Config, KnobMode, LedConfig, Orientation, Rgb, TargetKind};
+use crate::config::{Config, KnobMode, LedConfig, Orientation, PressPart, Rgb, TargetKind};
 use crate::engine::{me_exe, Capture, Engine, Live, Shared};
 use crate::ipc::{
     self, AudioSnap, DaemonEvent, HwSnap, LiveSnap, UiCmd, ROLE_PING_OPEN, ROLE_UI_CMD, ROLE_UI_EVT,
@@ -219,6 +219,7 @@ pub fn run(start_hidden: bool) -> anyhow::Result<()> {
         config: RwLock::new(config.clone()),
         live: Mutex::new(Live::default()),
         capture: Mutex::new(Capture::default()),
+        volume_link: Mutex::new(None),
     });
     if let Some(e) = load_error {
         shared.live.lock().unwrap().error(e);
@@ -514,6 +515,7 @@ fn snapshot_live(shared: &Shared, playing: &Playing) -> LiveSnap {
         knob_level: live.knob_level,
         playing: play_vec,
         last_unknown,
+        former_codes: live.former_codes,
         errors,
     }
 }
@@ -725,23 +727,8 @@ fn spawn_worker(
             sync_targets_with_default_output(&shared);
 
             let init_cfg = shared.config.read().unwrap().clone();
-            let mut w = HwWorker {
-                device_connected: false,
-                device_checked: None,
-                fw: None,
-                fw_checked: None,
-                fw_retry_at: None,
-                led_sent: Some(init_cfg.led),
-                led_orientation: Some(init_cfg.ui.orientation),
-                led_changed_at: None,
-                led_save_at: None,
-                led_status: None,
-                device_log: Vec::new(),
-                volumes_checked: None,
-                outputs: audio::list_outputs().unwrap_or_default(),
-                lists_error: None,
-                fx_clock_at: None,
-            };
+            let mut w = HwWorker::new(init_cfg.led, init_cfg.ui.orientation);
+            w.outputs = audio::list_outputs().unwrap_or_default();
 
             w.check_device(&shared, true);
             w.publish_hw(&save_status, &latest_hw, &subs);
@@ -813,7 +800,11 @@ fn spawn_worker(
                         push_live = true;
                     }
                     WorkerMsg::ProgramDeck => {
-                        let ok = w.program_deck(&shared);
+                        let ok = w.program_deck();
+                        if ok {
+                            shared.live.lock().unwrap().former_codes = false;
+                            push_live = true;
+                        }
                         w.publish_hw(&save_status, &latest_hw, &subs);
                         subs.broadcast(DaemonEvent::ProgramDone(ok));
                     }
@@ -867,7 +858,9 @@ fn spawn_worker(
                 if w.save_leds_when_due() {
                     hw_dirty = true;
                 }
-                if subs.has_clients() {
+                // Only serves the lighting drawn in the window: not needed while another program drives the LEDs.
+                // Ne sert qu'à l'éclairage dessiné dans la fenêtre : inutile quand un autre programme gère les LED.
+                if subs.has_clients() && !shared.config.read().unwrap().led.external {
                     if let Some(t) = w.fx_clock_when_due(force_clock) {
                         subs.broadcast(DaemonEvent::FxClock(t));
                     }
@@ -930,7 +923,14 @@ struct HwWorker {
     ///
     /// Prochaine interrogation du firmware après un échec d'ouverture (macOS : Surveillance de l'entrée pas encore autorisée).
     fw_retry_at: Option<Instant>,
+    /// Lighting the deck has from us (`external`: only its press effect counts). None: send it all again.
+    ///
+    /// Éclairage que le deck a reçu de nous (`external` : seul son effet à l'appui compte). None : tout renvoyer.
     led_sent: Option<LedConfig>,
+    /// Press effect waiting to be sent while another program drives the LEDs.
+    ///
+    /// Effet à l'appui en attente d'envoi pendant qu'un autre programme gère les LED.
+    press_due: Option<PressPart>,
     led_orientation: Option<Orientation>,
     led_changed_at: Option<Instant>,
     led_save_at: Option<Instant>,
@@ -943,6 +943,30 @@ struct HwWorker {
 }
 
 impl HwWorker {
+    /// `led` and `orientation`: the settings at start-up, taken as what the deck already shows.
+    ///
+    /// `led` et `orientation` : les réglages au démarrage, considérés comme ce que le deck affiche déjà.
+    fn new(led: LedConfig, orientation: Orientation) -> Self {
+        Self {
+            device_connected: false,
+            device_checked: None,
+            fw: None,
+            fw_checked: None,
+            fw_retry_at: None,
+            led_sent: Some(led),
+            press_due: None,
+            led_orientation: Some(orientation),
+            led_changed_at: None,
+            led_save_at: None,
+            led_status: None,
+            device_log: Vec::new(),
+            volumes_checked: None,
+            outputs: Vec::new(),
+            lists_error: None,
+            fx_clock_at: None,
+        }
+    }
+
     /// Read the deck's effect clock every 5 s while a window is open (firmware ≥ 1.5), so the drawing
     /// shows the same animation phase as the keys.
     ///
@@ -1021,7 +1045,9 @@ impl HwWorker {
                             i.minor
                         ));
                         self.fw = Some(i);
-                        self.led_sent = None;
+                        // Just plugged in: send all of Deck's lighting, unless another program drives the LEDs.
+                        // Vient d'être branché : tout l'éclairage de Deck est à envoyer, sauf si un autre programme gère les LED.
+                        self.led_sent = self.led_sent.take().filter(|l| l.external);
                         self.fx_clock_at = None;
                     }
                     Ok(None) => {}
@@ -1044,6 +1070,20 @@ impl HwWorker {
             let c = shared.config.read().unwrap();
             (c.led.clone(), c.ui.orientation, c.mapping.clone())
         };
+        if led.external {
+            // No more volume bar: close its link, or Deck would take itself for the other program.
+            // Plus de barre de volume : on ferme son lien, sinon Deck se prendrait pour l'autre programme.
+            *shared.volume_link.lock().unwrap() = None;
+            let cleared = self.leave_leds(&led);
+            if !self.press_is_due(&led) {
+                return cleared;
+            }
+            let result = deck_core::device::new_api()
+                .and_then(|api| deck_core::firmware::change_effect_under_live(&api, &led.fx.params()));
+            self.fx_sent(result);
+            self.led_sent = Some(led);
+            return true;
+        }
         if self.led_orientation != Some(orientation) {
             if self.led_orientation.is_some() && self.fw.is_some() {
                 self.led_sent = None;
@@ -1068,12 +1108,72 @@ impl HwWorker {
         true
     }
 
+    /// Another program drives the LEDs. The first time, `led_sent` is marked `external`, so Deck sends
+    /// its whole lighting again once it takes them back, and a save still waiting (last change made
+    /// within 2 s) is done at once, before the other program changes what the deck shows. Returns true
+    /// when the status shown in the window changes.
+    ///
+    /// Un autre programme gère les LED. La première fois, `led_sent` est marqué `external`, pour que Deck
+    /// renvoie tout son éclairage quand il reprend la main, et un enregistrement encore en attente
+    /// (dernier réglage il y a moins de 2 s) est fait tout de suite, avant que l'autre programme ne change
+    /// ce que le deck affiche. Renvoie `true` si l'état affiché dans la fenêtre change.
+    fn leave_leds(&mut self, led: &LedConfig) -> bool {
+        if self.led_sent.as_ref().is_some_and(|l| l.external) {
+            return false;
+        }
+        let sent = self.led_sent.take().unwrap_or_else(|| led.clone());
+        self.led_sent = Some(LedConfig { external: true, ..sent });
+        self.press_due = None;
+        self.led_changed_at = None;
+        self.led_save_at = self.led_save_at.map(|_| Instant::now());
+        self.led_status.take().is_some()
+    }
+
+    /// While another program drives the LEDs, the press effect is the only thing sent to the deck, once
+    /// the user has stopped changing it for 250 ms. The original firmware has no separate press effect.
+    ///
+    /// Quand un autre programme gère les LED, seul l'effet à l'appui est envoyé au deck, une fois que
+    /// l'utilisateur n'y touche plus depuis 250 ms. Le firmware d'origine n'a pas d'effet à l'appui à part.
+    fn press_is_due(&mut self, led: &LedConfig) -> bool {
+        let press = led.fx.press_part();
+        let same = self.led_sent.as_ref().is_some_and(|l| l.fx.press_part() == press);
+        if same || !self.device_connected || self.fw.is_none() {
+            self.press_due = None;
+            self.led_changed_at = None;
+            return false;
+        }
+        if self.press_due != Some(press) {
+            self.press_due = Some(press);
+            self.led_changed_at = Some(Instant::now());
+        }
+        if self.led_changed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+            return false;
+        }
+        self.press_due = None;
+        self.led_changed_at = None;
+        true
+    }
+
+    /// Effects sent to the custom firmware: show the result, and have the deck save them in 2 s.
+    ///
+    /// Effets envoyés au firmware maison : on affiche le résultat, et le deck les enregistrera dans 2 s.
+    fn fx_sent(&mut self, result: anyhow::Result<()>) {
+        match result {
+            Ok(()) => {
+                self.led_status = Some(Ok(()));
+                self.led_save_at = Some(Instant::now() + Duration::from_secs(2));
+            }
+            Err(e) => {
+                self.log(trf!("{} Éclairage : {e:#}", "{} Lighting: {e:#}", icon::NONE));
+                self.led_status = Some(Err(format!("{e:#}")));
+            }
+        }
+    }
+
     fn apply_leds(&mut self, led: &LedConfig, orientation: Orientation, mapping: &[crate::config::MappingEntry]) {
         let led_index_of_key = |k: u8| -> Option<usize> {
-            mapping.iter().find(|e| e.control == Control::Key(k)).and_then(|e| match e.signature {
-                Signature::Key { mods, vk } => deck_core::mapping::key_of_code(mods, vk).map(usize::from),
-                _ => None,
-            })
+            let codes = mapping.iter().filter(|e| e.control == Control::Key(k)).map(|e| e.signature);
+            codes.filter_map(deck_core::mapping::key_of).next().map(usize::from)
         };
         if self.fw.is_some() {
             let fx = &led.fx;
@@ -1100,16 +1200,7 @@ impl HwWorker {
                 link.send(&deck_core::firmware::cmd_effect(&fx.params()))?;
                 Ok(())
             })();
-            match result {
-                Ok(()) => {
-                    self.led_status = Some(Ok(()));
-                    self.led_save_at = Some(Instant::now() + Duration::from_secs(2));
-                }
-                Err(e) => {
-                    self.log(trf!("{} Éclairage : {e:#}", "{} Lighting: {e:#}", icon::NONE));
-                    self.led_status = Some(Err(format!("{e:#}")));
-                }
-            }
+            self.fx_sent(result);
             return;
         }
         let result = (|| -> anyhow::Result<()> {
@@ -1144,11 +1235,14 @@ impl HwWorker {
         false
     }
 
-    fn program_deck(&mut self, _shared: &Shared) -> bool {
+    fn program_deck(&mut self) -> bool {
         let result = (|| -> anyhow::Result<deck_core::device::WriteLog> {
             let api = deck_core::device::new_api()?;
-            let packets: Vec<_> =
-                deck_core::mapping::debug_program(0)?.into_iter().flat_map(|(_, p)| p).collect();
+            let packets = if self.fw.is_some() {
+                deck_core::mapping::debug_program_at_once(0)?
+            } else {
+                deck_core::mapping::debug_program(0)?.into_iter().flat_map(|(_, p)| p).collect()
+            };
             deck_core::device::write_packets(&api, &packets, deck_core::device::WriteMode::Auto)
         })();
         match result {
@@ -1253,4 +1347,97 @@ fn spawn_saver(status: Arc<Mutex<Option<String>>>, worker_tx: Sender<WorkerMsg>)
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn shared(cfg: Config) -> Shared {
+        Shared {
+            calibrating: Default::default(),
+            config: std::sync::RwLock::new(cfg),
+            live: Default::default(),
+            capture: Default::default(),
+            volume_link: Default::default(),
+        }
+    }
+
+    /// No deck is opened here: with the option on the worker stops before any write, and once it is
+    /// off it first waits 250 ms.
+    ///
+    /// Aucun deck n'est ouvert ici : option activée, le worker s'arrête avant toute écriture ; désactivée,
+    /// il attend d'abord 250 ms.
+    #[test]
+    fn leds_left_to_another_program_are_never_written() {
+        let mut cfg = Config::default();
+        cfg.led.external = true;
+        let shared = shared(cfg);
+        let mut w = HwWorker::new(LedConfig::default(), Orientation::default());
+        w.device_connected = true;
+        w.led_status = Some(Ok(()));
+        w.led_changed_at = Some(Instant::now());
+        assert!(w.auto_apply_leds(&shared), "the window drops its \"applied\" status");
+        assert!(w.led_status.is_none() && w.led_changed_at.is_none());
+        // Even for a deck just plugged in or turned around / Même pour un deck qu'on vient de brancher ou de tourner.
+        w.led_sent = None;
+        shared.config.write().unwrap().ui.orientation = Orientation::PaysageGauche;
+        assert!(!w.auto_apply_leds(&shared));
+        assert!(w.led_changed_at.is_none() && w.led_save_at.is_none(), "nothing is waiting to be written");
+        // Taken back: Deck's lighting is due again, though it has not changed.
+        // Main reprise : l'éclairage de Deck est à renvoyer, bien qu'il n'ait pas changé.
+        shared.config.write().unwrap().led.external = false;
+        assert!(!w.auto_apply_leds(&shared));
+        assert!(w.led_changed_at.is_some());
+    }
+
+    /// The deck draws the press effect over whatever the LEDs show, so it stays set in Deck.
+    ///
+    /// Le deck dessine l'effet à l'appui par-dessus ce qu'affichent les LED : il reste réglé dans Deck.
+    #[test]
+    fn press_effect_stays_with_deck_when_the_leds_are_left() {
+        use crate::config::{FxEffect, FxPress};
+        let mut led = LedConfig { external: true, ..LedConfig::default() };
+        let mut w = HwWorker::new(led.clone(), Orientation::default());
+        w.device_connected = true;
+        w.fw = Some(deck_core::firmware::FwInfo { major: 1, minor: 5, effect: 0, speed: 1, brightness: 1, rgb: [0; 3], layer: 0, leds: 16 });
+        let wait = |w: &mut HwWorker| w.led_changed_at = w.led_changed_at.map(|t| t - Duration::from_millis(300));
+        // At start-up, or when only the background changes, there is nothing to send.
+        // Au démarrage, ou quand seul le fond change, il n'y a rien à envoyer.
+        led.fx.effect = FxEffect::Fire;
+        led.fx.brightness = 10;
+        assert!(!w.leave_leds(&led) && !w.press_is_due(&led));
+        assert!(w.led_changed_at.is_none());
+        // A new press effect is sent once, when the user has stopped changing it.
+        // Un nouvel effet à l'appui part une seule fois, quand l'utilisateur n'y touche plus.
+        led.fx.press = FxPress::Flash;
+        assert!(!w.press_is_due(&led));
+        wait(&mut w);
+        led.fx.press_tenths += 1;
+        assert!(!w.press_is_due(&led), "still being changed");
+        wait(&mut w);
+        assert!(w.press_is_due(&led));
+        w.led_sent = Some(led.clone());
+        assert!(!w.press_is_due(&led) && w.led_changed_at.is_none());
+        // Changed while unplugged: sent when the deck is back / Changé deck débranché : envoyé à son retour.
+        led.fx.press = FxPress::Cross;
+        w.device_connected = false;
+        assert!(!w.press_is_due(&led) && w.led_changed_at.is_none());
+        w.device_connected = true;
+        assert!(!w.press_is_due(&led) && w.led_changed_at.is_some());
+        // The original firmware has none / Le firmware d'origine n'en a pas.
+        w.fw = None;
+        assert!(!w.press_is_due(&led) && w.led_changed_at.is_none());
+        // Just turned on: a save still waiting is done at once, and only then.
+        // Tout juste activée : un enregistrement en attente est fait tout de suite, et seulement là.
+        let later = Instant::now() + Duration::from_secs(2);
+        w.led_sent = Some(LedConfig::default());
+        w.led_save_at = Some(later);
+        w.leave_leds(&led);
+        assert!(w.led_save_at.is_some_and(|t| t < later));
+        w.led_save_at = Some(later);
+        w.leave_leds(&led);
+        assert_eq!(w.led_save_at, Some(later));
+    }
 }

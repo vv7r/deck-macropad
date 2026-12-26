@@ -4,7 +4,7 @@ members = ["crates/deck-core", "crates/deck-debug", "crates/deck-app"]
 
 [workspace.package]
 edition = "2021"
-version = "1.3.2"
+version = "1.4.0"
 license = "MIT"
 
 [workspace.dependencies]

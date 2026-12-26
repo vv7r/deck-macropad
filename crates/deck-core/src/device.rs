@@ -14,7 +14,7 @@ use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HIDP_VALUE_CAPS, PHIDP_PREPARSED_DATA,
 };
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_SHARING_VIOLATION, INVALID_HANDLE_VALUE};
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -277,6 +277,32 @@ pub fn find_program_interface(api: &HidApi) -> Result<&hidapi::DeviceInfo> {
                 "programming interface (MI_00) not found: is the deck unplugged?"
             ))
         })
+}
+
+/// Whether another program has the programming interface open: Windows then refuses to open it for this
+/// program alone. Handles of this very program count too, so close them first. There is no such test on
+/// the other systems, where the answer is always yes.
+///
+/// Dit si un autre programme a ouvert l'interface de programmation : Windows refuse alors de l'ouvrir pour
+/// ce programme seul. Les accès de ce programme comptent aussi, il faut donc les fermer avant. Ce test
+/// n'existe pas sur les autres systèmes, où la réponse est toujours oui.
+#[cfg(windows)]
+pub fn opened_elsewhere(api: &HidApi) -> bool {
+    let Ok(info) = find_program_interface(api) else { return false };
+    let wide: Vec<u16> = info.path().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let h = CreateFileW(wide.as_ptr(), 0, 0, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
+        if h == INVALID_HANDLE_VALUE {
+            return GetLastError() == ERROR_SHARING_VIOLATION;
+        }
+        CloseHandle(h);
+    }
+    false
+}
+
+#[cfg(not(windows))]
+pub fn opened_elsewhere(_api: &HidApi) -> bool {
+    true
 }
 
 #[cfg(target_os = "macos")]

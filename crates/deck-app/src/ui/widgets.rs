@@ -59,15 +59,17 @@ pub fn hero<R>(ui: &mut Ui, p: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     resp.inner
 }
 
-/// Big title of a page with an optional subtitle.
+/// One line of text whose capital letters are centred on `at.y` (`align`: where it stands around
+/// `at.x`). The middle of a line is not the middle of its letters: in Segoe UI they sit up to 2 px
+/// higher, more or less depending on the size.
 ///
-/// Grand titre de page accompagné d'un sous-titre optionnel.
-pub fn page_header(ui: &mut Ui, p: &Palette, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).font(heading(26.0)).color(p.text));
-    if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(13.5).color(p.text_dim));
-    }
-    ui.add_space(10.0);
+/// Une ligne de texte dont les majuscules sont centrées sur `at.y` (`align` : sa place autour de
+/// `at.x`). Le milieu d'une ligne n'est pas le milieu de ses lettres : en Segoe UI, elles sont jusqu'à
+/// 2 px plus haut, plus ou moins selon la taille.
+fn text_mid(painter: &egui::Painter, at: Pos2, align: egui::Align, text: &str, font: FontId, color: Color32) {
+    let capital = painter.layout_no_wrap("H".into(), font.clone(), color);
+    let gap = capital.rect.center().y - capital.mesh_bounds.center().y;
+    painter.text(at + Vec2::new(0.0, gap), Align2([align, egui::Align::Center]), text, font, color);
 }
 
 /// Tips card at the bottom of a page: one tip per line, in italics.
@@ -155,7 +157,7 @@ pub fn nav_item(ui: &mut Ui, p: &Palette, selected: bool, icon: &str, label: &st
             Vec2::new(g.size().x + 14.0, 18.0),
         );
         painter.rect_filled(br, 9.0, alpha(p.accent3, 0.15));
-        painter.text(br.center(), Align2::CENTER_CENTER, b, font, p.accent3);
+        text_mid(painter, br.center(), egui::Align::Center, b, font, p.accent3);
     }
     pressed_now || resp.clicked()
 }
@@ -294,10 +296,21 @@ pub fn segmented(ui: &mut Ui, p: &Palette, labels: &[&str], selected: usize) -> 
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
     ui.painter().rect(rect, 12.0, p.field, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    // Equal parts, unless a label is too long for its own: the free space is then shared out instead,
+    // so that every label keeps the same size.
+    // Parts égales, sauf si un libellé est trop long pour la sienne : on répartit alors l'espace libre,
+    // pour que tous les libellés gardent la même taille.
+    let inner = rect.width() - 8.0;
+    let texts: Vec<f32> =
+        labels.iter().map(|l| ui.painter().layout_no_wrap((*l).to_owned(), FontId::proportional(12.0), Color32::WHITE).size().x).collect();
     let n = labels.len().max(1) as f32;
-    let w = (rect.width() - 8.0) / n;
+    let free = (inner - texts.iter().sum::<f32>()) / n;
+    let shared = free >= 8.0 && texts.iter().any(|t| t + 16.0 > inner / n);
+    let mut x = rect.left() + 4.0;
     for (i, l) in labels.iter().enumerate() {
-        let r = Rect::from_min_size(rect.min + Vec2::new(4.0 + i as f32 * w, 4.0), Vec2::new(w, rect.height() - 8.0));
+        let w = if shared { texts[i] + free } else { inner / n };
+        let r = Rect::from_min_size(Pos2::new(x, rect.top() + 4.0), Vec2::new(w, rect.height() - 8.0));
+        x += w;
         let resp = ui.interact(r, ui.make_persistent_id(("seg", i, *l)), Sense::click());
         let painter = ui.painter();
         if i == selected {
@@ -306,7 +319,7 @@ pub fn segmented(ui: &mut Ui, p: &Palette, labels: &[&str], selected: usize) -> 
             painter.rect_filled(r, 9.0, Color32::from_white_alpha(12));
         }
         let (t, f) = fit_text(painter, l, r.width() - 6.0, 12.0, 10.0);
-        painter.text(r.center(), Align2::CENTER_CENTER, t, f, if i == selected { p.text } else { p.text_dim });
+        text_mid(painter, r.center(), egui::Align::Center, &t, f, if i == selected { p.text } else { p.text_dim });
         if resp.clicked() {
             out = Some(i);
         }
@@ -326,7 +339,7 @@ pub fn status_pill(ui: &mut Ui, color: Color32, text: &str) {
     let dot = rect.left_center() + Vec2::new(11.0, 0.0);
     painter.circle_filled(dot, 6.0, alpha(color, 0.25));
     painter.circle_filled(dot, 3.5, color);
-    painter.text(rect.left_center() + Vec2::new(20.0, 0.0), Align2::LEFT_CENTER, text, font, color);
+    text_mid(painter, rect.left_center() + Vec2::new(20.0, 0.0), egui::Align::Min, text, font, color);
 }
 
 /// Ring gauge: a circle track with an arc from the top, clockwise, and an optional centre text.

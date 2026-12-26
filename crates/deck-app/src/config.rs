@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use deck_core::mapping::{Mapping, Signature};
+use deck_core::mapping::{control_of, signatures_of, Mapping, Signature};
 use deck_core::model::{Control, KEY_COUNT, KNOB_COUNT};
 use deck_core::protocol::{LedColor, LedMode};
 use serde::{Deserialize, Serialize};
@@ -271,6 +271,15 @@ pub struct LedConfig {
     /// Original-firmware modes (used when the deck runs the vendor firmware).
     pub mode: LedModeCfg,
     pub color: LedColorCfg,
+    /// Another program drives the deck's LEDs: Deck sends them no effect and no volume bar. It only
+    /// keeps the press effect, which the custom firmware draws over whatever the LEDs show. Other
+    /// apps may read this key in config.toml.
+    ///
+    /// Un autre programme gère les LED du deck : Deck ne leur envoie ni effet ni barre de volume. Il ne
+    /// garde que l'effet à l'appui, que le firmware maison dessine par-dessus ce qu'elles affichent.
+    /// D'autres applis peuvent lire cette clé dans config.toml.
+    #[serde(default)]
+    pub external: bool,
     /// Effects of the custom deck firmware.
     #[serde(default)]
     pub fx: FxConfig,
@@ -278,7 +287,7 @@ pub struct LedConfig {
 
 impl Default for LedConfig {
     fn default() -> Self {
-        Self { mode: LedModeCfg::Backlight, color: LedColorCfg::Green, fx: FxConfig::default() }
+        Self { mode: LedModeCfg::Backlight, color: LedColorCfg::Green, external: false, fx: FxConfig::default() }
     }
 }
 
@@ -332,6 +341,11 @@ pub struct FxConfig {
     /// How long the volume bar stays after the last notch, in ms (firmware ≥ 1.4).
     pub volume_hold_ms: u16,
 }
+
+/// Press effect, its colour, duration, brightness and end (see [`FxConfig::press_part`]).
+///
+/// Effet à l'appui, sa couleur, sa durée, sa luminosité et sa fin (voir [`FxConfig::press_part`]).
+pub type PressPart = (FxPress, Rgb, u8, u8, bool);
 
 impl Default for FxConfig {
     fn default() -> Self {
@@ -403,6 +417,13 @@ impl FxConfig {
             FxEffect::Gradient => &mut self.gradient_color1,
             _ => &mut self.color,
         }
+    }
+
+    /// Settings of the press effect alone, the only ones used while another program drives the LEDs.
+    ///
+    /// Réglages du seul effet à l'appui, les seuls utilisés quand un autre programme gère les LED.
+    pub fn press_part(&self) -> PressPart {
+        (self.press, self.press_color, self.press_tenths, self.press_brightness, self.press_fade)
     }
 
     pub fn params(&self) -> deck_core::firmware::EffectParams {
@@ -734,7 +755,7 @@ impl Orientation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MappingEntry {
     pub control: Control,
     pub signature: Signature,
@@ -772,13 +793,8 @@ pub struct Config {
 }
 
 fn default_mapping() -> Vec<MappingEntry> {
-    let m = Mapping::debug_preset();
-    let mut v: Vec<MappingEntry> =
-        m.map.into_iter().map(|(signature, control)| MappingEntry { control, signature }).collect();
-    // Current code first for each control, then the former alias: a stable file and display order.
-    // Code actuel d'abord pour chaque contrôle, puis l'ancien alias : ordre stable du fichier et de l'affichage.
-    v.sort_by_key(|e| (e.control, e.signature != deck_core::mapping::current_signature(e.control)));
-    v
+    let entries = |control| signatures_of(control).into_iter().map(move |signature| MappingEntry { control, signature });
+    Control::all().into_iter().flat_map(entries).collect()
 }
 
 impl Default for Config {
@@ -1071,6 +1087,25 @@ impl Config {
             self.led.mode = LedModeCfg::Backlight;
             self.led.color = LedColorCfg::White;
         }
+        self.complete_mapping();
+    }
+
+    /// Give each control every code the app has ever written for it. The setup wizard only learned the one the
+    /// deck had that day: with the others, the deck stays known once its codes are written again, here or by
+    /// another version of Deck on another computer.
+    ///
+    /// Donne à chaque commande tous les codes que l'appli a un jour écrits pour elle. L'assistant n'a appris que
+    /// celui que le deck avait ce jour-là : avec les autres, le deck reste reconnu quand ses codes sont réécrits,
+    /// ici ou par une autre version de Deck sur un autre ordinateur.
+    pub fn complete_mapping(&mut self) {
+        for i in 0..self.mapping.len() {
+            let MappingEntry { control, signature } = self.mapping[i];
+            for signature in control_of(signature).map(signatures_of).unwrap_or_default() {
+                if !self.mapping.iter().any(|e| e.signature == signature) {
+                    self.mapping.push(MappingEntry { control, signature });
+                }
+            }
+        }
     }
 
     pub fn mapping(&self) -> Mapping {
@@ -1134,7 +1169,35 @@ mod tests {
         let text = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(c, back);
-        assert_eq!(back.mapping().map.len(), 30); // 18 codes + 12 former bare F13..F24 / 18 codes + 12 anciens F13..F24 seuls
+        assert_eq!(back.mapping().map.len(), 48); // 18 codes + 30 of earlier versions / 18 codes + 30 de versions précédentes
+    }
+
+    #[test]
+    fn a_calibration_survives_new_codes() {
+        use deck_core::mapping::{code_of, vk};
+        use deck_core::model::KnobAction;
+        // Learned from a deck written by 1.3.0, on which the top left key is the deck's 4th.
+        // Apprise sur un deck écrit par la 1.3.0, où la touche en haut à gauche est la 4e du deck.
+        let entry = |control, mods, f: u16| MappingEntry { control, signature: Signature::Key { mods, vk: vk::F13 + f } };
+        let turn = Control::Knob(1, KnobAction::Cw);
+        let vendor = MappingEntry { control: Control::Key(9), signature: Signature::Consumer(0xE9) };
+        let learned = vec![entry(Control::Key(0), 0, 3), entry(turn, 7, 5), vendor];
+        let mut c = Config { mapping: learned.clone(), ..Config::default() };
+        c.normalize();
+        assert_eq!(c.mapping[..3], learned);
+        let known = c.mapping().map;
+        for (signature, control) in [
+            (Signature::Consumer(code_of(Control::Key(3))), Control::Key(0)),
+            (Signature::Key { mods: 3, vk: vk::F13 + 3 }, Control::Key(0)),
+            (Signature::Consumer(code_of(turn)), turn),
+        ] {
+            assert_eq!(known.get(&signature), Some(&control), "{signature}");
+        }
+        assert_eq!(known.len(), 3 + 3);
+        // Nothing more to add the next time / Plus rien à ajouter la fois suivante.
+        let done = c.clone();
+        c.normalize();
+        assert_eq!(c, done);
     }
 
     #[test]
@@ -1185,6 +1248,25 @@ mod tests {
         old.normalize();
         assert_eq!(old.led.fx.breath_color, [7, 8, 9]);
         assert_eq!(old.led.fx.gradient_color1, [7, 8, 9]);
+    }
+
+    #[test]
+    fn leds_stay_with_deck_unless_the_user_hands_them_over() {
+        // A settings file from before the option: Deck keeps driving the LEDs.
+        // Un fichier de réglages d'avant l'option : Deck continue de gérer les LED.
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        let old = text.lines().filter(|l| !l.starts_with("external")).collect::<Vec<_>>().join("\n");
+        assert_ne!(old, text, "the option is written in the file");
+        assert!(!toml::from_str::<Config>(&old).unwrap().led.external);
+        // Turned on, it survives a save, and the lighting settings are kept for later.
+        // Activée, elle survit à un enregistrement, et les réglages d'éclairage sont gardés pour plus tard.
+        let mut c = Config::default();
+        c.led.external = true;
+        c.led.fx.effect = FxEffect::Fire;
+        let mut back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        back.normalize();
+        assert!(back.led.external);
+        assert_eq!(back.led.fx.effect, FxEffect::Fire);
     }
 
     #[test]

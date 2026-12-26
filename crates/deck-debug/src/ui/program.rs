@@ -24,11 +24,11 @@ pub fn draw(app: &mut DebugApp, ui: &mut egui::Ui) {
     // --- Key mapping / Mapping des touches ---------------------------------------------------
     ui.heading(tr!("Mapping des touches", "Key mapping"));
     ui.label(tr!(
-        "Écrit dans le deck des codes uniques et inoffensifs : touches 1–12 ➡ Ctrl+Shift+F13…F24, \
-         potentiomètres (gauche / clic / droite) ➡ Ctrl+Alt+Shift+F13…F18. \
+        "Écrit dans le deck des codes multimédia que rien d'autre n'utilise : touches 1–12 ➡ 0x120…0x12B, \
+         potentiomètres (gauche / clic / droite) ➡ 0x130…0x135. \
          L'appli les reconnaît ensuite sans confusion avec ton vrai clavier.",
-        "Writes unique, harmless codes to the deck: keys 1–12 ➡ Ctrl+Shift+F13…F24, \
-         knobs (left / press / right) ➡ Ctrl+Alt+Shift+F13…F18. \
+        "Writes media codes nothing else uses to the deck: keys 1–12 ➡ 0x120…0x12B, \
+         knobs (left / press / right) ➡ 0x130…0x135. \
          The app then recognizes them without mixing them up with your real keyboard."
     ));
     ui.horizontal(|ui| {

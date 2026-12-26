@@ -82,6 +82,7 @@ pub struct LiveSnap {
     pub knob_level: [Option<VolumeState>; 2],
     pub playing: Vec<u8>,
     pub last_unknown: Option<(Signature, u32)>,
+    pub former_codes: bool,
     pub errors: Vec<(u32, String)>,
 }
 
@@ -733,6 +734,7 @@ impl Wire for LiveSnap {
         self.knob_level.enc(b);
         self.playing.enc(b);
         self.last_unknown.enc(b);
+        self.former_codes.enc(b);
         self.errors.enc(b);
     }
     fn dec(s: &mut &[u8]) -> Option<Self> {
@@ -744,6 +746,7 @@ impl Wire for LiveSnap {
             knob_level: <[Option<VolumeState>; 2]>::dec(s)?,
             playing: Vec::dec(s)?,
             last_unknown: Option::dec(s)?,
+            former_codes: bool::dec(s)?,
             errors: Vec::dec(s)?,
         })
     }
@@ -968,6 +971,7 @@ mod tests {
                 knob_level: [Some(VolumeState { level: 0.5, muted: false }), None],
                 playing: vec![2, 255],
                 last_unknown: Some((Signature::Consumer(0xE9), 500)),
+                former_codes: true,
                 errors: vec![(100, "err".into())],
             },
             audio: AudioSnap::default(),

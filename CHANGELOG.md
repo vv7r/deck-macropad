@@ -4,23 +4,39 @@ All notable changes to Deck, newest first. Format: [Keep a Changelog](https://ke
 
 Toutes les évolutions notables de Deck, de la plus récente à la plus ancienne. Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/). Chaque version est décrite en anglais, puis en français.
 
-## [Unreleased]
+## [1.4.0] — 2026-12-26
 
 ### English
+#### Added
+- **Let another app control the LEDs**: a switch at the top of the Lighting page's settings. Deck then sends no background effect and no volume bar to the deck, not even at start-up or when it is plugged in, so an RGB app for the whole PC can drive its LEDs. With the custom firmware, the key-press effect still plays over that app's colours and stays set in Deck. Turned off, Deck sends its own lighting again.
+- README: screenshots of the app. Firmware page: how to drive the LEDs from another app.
+
+#### Changed
+- **Games no longer react to the deck**: it now sends media codes that nothing uses (`0x120–0x12B` for the keys, `0x130–0x135` for the knobs) instead of F13–F24 with Ctrl, Shift and Alt, which a game took for your own keys (Ctrl = crouch). If your deck still has the codes of an earlier version, Deck offers to write the new ones at the bottom of its window: one click, no new calibration. Earlier codes are still recognised, but earlier versions of Deck do not know the new ones: update Deck on every computer you use the deck with. An app that used the deck's codes directly as hotkeys no longer gets them: give the key a shortcut in Deck instead.
+- **Windows**: the window no longer has the Windows title bar. The minimise, maximise and close buttons are part of the interface; the window is moved by its top (logo, page title) and resized by its edges.
+- The page title and the profile picker stay in place while the page scrolls.
+
 #### Fixed
 - **macOS / Linux**: menu and button icons showed as one placeholder glyph (egui's symbol fonts are opt-in since 0.37); the few symbols no bundled font has were replaced.
 - Knobs page tip: "switches the system audio output" instead of "the Windows output".
-
-#### Added
-- README: screenshots of the app.
+- Choices in a row (on key press, language…), badges and status labels: the text is centred vertically, and every choice keeps the same size.
+- **Windows**: a shortcut sent by a key no longer makes a game believe you let go of Ctrl or Shift: Deck presses them back right after it.
 
 ### Français
+#### Ajouté
+- **Laisser les LED à une autre appli** : un interrupteur en haut des réglages de la page Éclairage. Deck n'envoie alors plus ni effet de fond ni barre de volume au deck, même au démarrage ou au branchement, pour qu'une appli RGB pour tout le PC puisse gérer ses LED. Avec le firmware maison, l'effet à l'appui se joue toujours par-dessus les couleurs de cette appli et se règle toujours dans Deck. Option désactivée, Deck renvoie son propre éclairage.
+- README : captures d'écran de l'appli. Page du firmware : comment piloter les LED depuis une autre appli.
+
+#### Modifié
+- **Les jeux ne réagissent plus au deck** : il envoie maintenant des codes multimédia que rien n'utilise (`0x120–0x12B` pour les touches, `0x130–0x135` pour les potentiomètres) au lieu de F13–F24 avec Ctrl, Maj et Alt, qu'un jeu prenait pour tes propres touches (Ctrl = s'accroupir). Si ton deck a encore les codes d'une version précédente, Deck propose d'écrire les nouveaux en bas de sa fenêtre : un clic, sans nouvelle calibration. Les anciens codes restent reconnus, mais les versions précédentes de Deck ne connaissent pas les nouveaux : mets Deck à jour sur chaque ordinateur où tu utilises le deck. Une appli qui utilisait directement les codes du deck comme raccourcis ne les reçoit plus : règle plutôt un raccourci sur la touche dans Deck.
+- **Windows** : la fenêtre n'a plus la barre de titre de Windows. Les boutons réduire, agrandir et fermer font partie de l'interface ; la fenêtre se déplace par le haut (logo, titre de la page) et se redimensionne par ses bords.
+- Le titre de la page et le sélecteur de profil restent en place quand la page défile.
+
 #### Corrigé
 - **macOS / Linux** : les icônes du menu et des boutons s'affichaient toutes avec le même glyphe de remplacement (les polices de symboles d'egui sont optionnelles depuis la 0.37) ; les quelques symboles absents de toutes les polices embarquées ont été remplacés.
 - Astuce de la page Potentiomètres : « bascule la sortie audio du système » au lieu de « la sortie Windows ».
-
-#### Ajouté
-- README : captures d'écran de l'appli.
+- Choix en ligne (à l'appui, langue…), badges et pastilles d'état : le texte est centré verticalement, et tous les choix gardent la même taille.
+- **Windows** : un raccourci envoyé par une touche ne fait plus croire à un jeu que tu as lâché Ctrl ou Maj : Deck les réenfonce juste après.
 
 ## [1.3.2] — 2026-12-06
 
@@ -158,6 +174,7 @@ Windows only, released before the public repository. / Windows uniquement, publi
 - `deck-core` : accès HID, protocole de programmation, entrées brutes filtrées sur le deck, décodage des 18 contrôles.
 - `deck-debug` : outil de diagnostic (journal brut, apprentissage, LEDs). La CI compile, teste et publie une release à chaque tag.
 
+[1.4.0]: https://github.com/vv7r/deck-macropad/releases/tag/v1.4.0
 [1.3.2]: https://github.com/vv7r/deck-macropad/releases/tag/v1.3.2
 [1.3.1]: https://github.com/vv7r/deck-macropad/releases/tag/v1.3.1
 [1.3.0]: https://github.com/vv7r/deck-macropad/releases/tag/v1.3.0

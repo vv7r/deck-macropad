@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Control, KnobAction, KEY_COUNT};
-use crate::protocol::{self, modifiers, Chord, Packet};
+use crate::model::{Control, KnobAction};
+use crate::protocol::{self, modifiers, Packet};
 use crate::rawinput::{RawEvent, RawPayload};
 
 /// Windows virtual-key codes we care about.
@@ -172,21 +172,13 @@ pub struct Mapping {
 }
 
 impl Mapping {
-    /// Signatures produced by [`debug_program`] ([`code_of`]), plus the bare F13..F24 that earlier versions
-    /// wrote for the keys, so a deck written back then keeps working until its codes are written again.
+    /// Codes written by [`debug_program`], plus those of earlier versions ([`signatures_of`]), so a deck
+    /// written back then keeps working until its codes are written again.
     ///
-    /// Signatures produites par [`debug_program`] ([`code_of`]), plus les F13..F24 seuls que les versions
-    /// précédentes écrivaient pour les touches, pour qu'un deck écrit à l'époque fonctionne encore tant que
-    /// ses codes ne sont pas réécrits.
+    /// Codes écrits par [`debug_program`], plus ceux des versions précédentes ([`signatures_of`]), pour qu'un
+    /// deck écrit à l'époque fonctionne encore tant que ses codes ne sont pas réécrits.
     pub fn debug_preset() -> Self {
-        let mut map = HashMap::new();
-        for c in Control::all() {
-            let (mods, f) = code_of(c);
-            map.insert(Signature::Key { mods, vk: vk::F13 + f as u16 }, c);
-        }
-        for k in 0..KEY_COUNT {
-            map.insert(Signature::Key { mods: 0, vk: vk::F13 + k as u16 }, Control::Key(k));
-        }
+        let map = Control::all().into_iter().flat_map(|c| signatures_of(c).into_iter().map(move |s| (s, c))).collect();
         Self { map }
     }
 
@@ -199,10 +191,10 @@ impl Mapping {
     }
 
     /// The signature shown for `control`: the app's current code when it is bound ([`code_of`]), else the
-    /// one learned or kept from an earlier version (a key can have both, see [`Mapping::debug_preset`]).
+    /// one learned or kept from an earlier version (a control can have several, see [`Mapping::debug_preset`]).
     ///
     /// Signature affichée pour `control` : le code actuel de l'appli s'il est associé ([`code_of`]), sinon
-    /// celle apprise ou gardée d'une version précédente (une touche peut avoir les deux, voir
+    /// celle apprise ou gardée d'une version précédente (une commande peut en avoir plusieurs, voir
     /// [`Mapping::debug_preset`]).
     pub fn signature_of(&self, control: Control) -> Option<Signature> {
         let current = current_signature(control);
@@ -268,24 +260,31 @@ impl Decoder {
             }
             RawPayload::Hid { usage_page: 0x0C, data, .. } => {
                 let usage = consumer_usage(data);
-                if usage != 0 {
-                    let sig = Signature::Consumer(usage);
-                    let c = mapping.map.get(&sig).copied();
-                    match c {
-                        Some(control) => out.push(Decoded::Control(ControlEvent {
-                            control,
-                            pressed: true,
-                            signature: sig,
-                        })),
-                        None => out.push(Decoded::Unknown(sig)),
+                let sig = Signature::Consumer(usage);
+                let control = mapping.map.get(&sig).copied();
+                // The report holds a single code: a knob turned while a key is down comes between two reports
+                // of that key, which must not look released then pressed again.
+                // Le rapport ne contient qu'un code : un potentiomètre tourné pendant qu'une touche est
+                // enfoncée s'intercale entre deux rapports de cette touche, qui ne doit pas paraître relâchée
+                // puis appuyée à nouveau.
+                if let Some(control) = control.filter(|c| !c.is_holdable()) {
+                    for pressed in [true, false] {
+                        out.push(Decoded::Control(ControlEvent { control, pressed, signature: sig }));
                     }
-                    self.held_consumer = Some((sig, c));
-                } else if let Some((sig, Some(control))) = self.held_consumer.take() {
-                    out.push(Decoded::Control(ControlEvent {
-                        control,
-                        pressed: false,
-                        signature: sig,
-                    }));
+                    return out;
+                }
+                if self.held_consumer.is_some_and(|(held, _)| held == sig) {
+                    return out;
+                }
+                if let Some((signature, Some(control))) = self.held_consumer.take() {
+                    out.push(Decoded::Control(ControlEvent { control, pressed: false, signature }));
+                }
+                if usage != 0 {
+                    out.push(match control {
+                        Some(control) => Decoded::Control(ControlEvent { control, pressed: true, signature: sig }),
+                        None => Decoded::Unknown(sig),
+                    });
+                    self.held_consumer = Some((sig, control));
                 }
             }
             RawPayload::Mouse { button_flags, wheel, hwheel, .. } => {
@@ -342,34 +341,34 @@ pub fn consumer_usage(data: &[u8]) -> u16 {
         .unwrap_or(0)
 }
 
-/// Modifiers of the codes written for the keys (Ctrl+Shift) and for the knobs (Ctrl+Alt+Shift).
+/// First media code written for the keys and for the knobs.
 ///
-/// Every code is an F13..F24 key *with* modifiers, never a bare F-key: systems and apps reserve bare
-/// F-keys (macOS: F14/F15 = display brightness, applied before the app sees them; Linux: F13 and
-/// F20..F23 are XF86Tools, mic mute and touchpad keys; many apps take F13..F19), while these chords are
-/// bound to nothing by default on macOS, Windows or Linux. The two modifier sets keep keys and knobs
-/// apart, and both stay apart from the bare F13..F24 of decks written by earlier versions.
+/// Codes 0x10E..0x14F of the consumer page are reserved in the USB HID tables: Windows, macOS and Linux do
+/// nothing with them, and no key is pressed. Earlier versions wrote F13..F24 with Ctrl, Shift and Alt, which a
+/// game took for the player's own keys (Ctrl = crouch).
 ///
-/// Modificateurs des codes écrits pour les touches (Ctrl+Maj) et pour les potentiomètres (Ctrl+Alt+Maj).
+/// Premier code multimédia écrit pour les touches et pour les potentiomètres.
 ///
-/// Chaque code est une touche F13..F24 *avec* modificateurs, jamais une touche F seule : systèmes et
-/// applis réservent les touches F seules (macOS : F14/F15 = luminosité de l'écran, appliquées avant que
-/// l'appli ne les voie ; Linux : F13 et F20..F23 sont les touches XF86Tools, micro muet et pavé tactile ;
-/// beaucoup d'applis prennent F13..F19), alors que ces combinaisons ne sont associées à rien par défaut
-/// sous macOS, Windows ou Linux. Les deux jeux de modificateurs séparent touches et potentiomètres, et
-/// restent distincts des F13..F24 seuls des decks écrits par les versions précédentes.
-pub const KEY_CODE_MODS: u8 = modifiers::CTRL | modifiers::SHIFT;
-pub const KNOB_CODE_MODS: u8 = modifiers::CTRL | modifiers::SHIFT | modifiers::ALT;
+/// Les codes 0x10E..0x14F de la page multimédia sont réservés dans les tables USB HID : Windows, macOS et
+/// Linux n'en font rien, et aucune touche n'est enfoncée. Les versions précédentes écrivaient F13..F24 avec
+/// Ctrl, Maj et Alt, qu'un jeu prenait pour les touches du joueur (Ctrl = s'accroupir).
+pub const KEY_CODES: u16 = 0x120;
+pub const KNOB_CODES: u16 = 0x130;
 
-/// The code the app writes for `control`: modifiers and F-key as an offset from F13. Keys 1..12 →
-/// Ctrl+Shift+F13..F24; knob n, left / press / right → Ctrl+Alt+Shift+F(13 + 3n + action).
+/// Position of a knob action among the 6 of the deck / Rang d'une action de potentiomètre parmi les 6 du deck.
+fn knob_rank(n: u8, a: KnobAction) -> u8 {
+    n * KnobAction::ALL.len() as u8 + a as u8
+}
+
+/// The media code the app writes for `control`: keys 1..12 → 0x120..0x12B; knob n, left / press / right →
+/// 0x130 + 3n + action.
 ///
-/// Code que l'appli écrit pour `control` : modificateurs et touche F en décalage depuis F13. Touches
-/// 1..12 → Ctrl+Maj+F13..F24 ; potentiomètre n, gauche / clic / droite → Ctrl+Alt+Maj+F(13 + 3n + action).
-pub fn code_of(control: Control) -> (u8, u8) {
+/// Code multimédia que l'appli écrit pour `control` : touches 1..12 → 0x120..0x12B ; potentiomètre n,
+/// gauche / clic / droite → 0x130 + 3n + action.
+pub fn code_of(control: Control) -> u16 {
     match control {
-        Control::Key(k) => (KEY_CODE_MODS, k),
-        Control::Knob(n, a) => (KNOB_CODE_MODS, n * KnobAction::ALL.len() as u8 + a as u8),
+        Control::Key(k) => KEY_CODES + k as u16,
+        Control::Knob(n, a) => KNOB_CODES + knob_rank(n, a) as u16,
     }
 }
 
@@ -377,29 +376,42 @@ pub fn code_of(control: Control) -> (u8, u8) {
 ///
 /// [`code_of`] sous forme de signature décodée.
 pub fn current_signature(control: Control) -> Signature {
-    let (mods, f) = code_of(control);
-    Signature::Key { mods, vk: vk::F13 + f as u16 }
+    Signature::Consumer(code_of(control))
 }
 
-/// The control that sends `mods` + `vk`: a [`code_of`] code, or a bare F13..F24 written for a key by an
-/// earlier version. `None` for any other code.
+/// Every code the app has written for `control`, the current one first, then those of earlier versions:
+/// Ctrl+Shift+F13..F24 (1.3.1 and 1.3.2) and bare F13..F24 (before) for the keys, Ctrl+Alt+Shift+F13..F18 for
+/// the knobs.
 ///
-/// Commande qui envoie `mods` + `vk` : un code de [`code_of`], ou un F13..F24 seul écrit pour une touche
-/// par une version précédente. `None` pour tout autre code.
-pub fn control_of_code(mods: u8, vk: u16) -> Option<Control> {
-    let f = vk.checked_sub(vk::F13).filter(|&f| f < 12)? as u8;
-    Control::all()
-        .into_iter()
-        .find(|&c| code_of(c) == (mods, f))
-        .or_else(|| (mods == 0 && f < KEY_COUNT).then_some(Control::Key(f)))
+/// Tous les codes que l'appli a écrits pour `control`, l'actuel d'abord, puis ceux des versions précédentes :
+/// Ctrl+Maj+F13..F24 (1.3.1 et 1.3.2) et F13..F24 seuls (avant) pour les touches, Ctrl+Alt+Maj+F13..F18 pour
+/// les potentiomètres.
+pub fn signatures_of(control: Control) -> Vec<Signature> {
+    let f_key = |mods: u8, f: u8| Signature::Key { mods, vk: vk::F13 + f as u16 };
+    let current = current_signature(control);
+    match control {
+        Control::Key(k) => vec![current, f_key(modifiers::CTRL | modifiers::SHIFT, k), f_key(0, k)],
+        Control::Knob(n, a) => {
+            vec![current, f_key(modifiers::CTRL | modifiers::SHIFT | modifiers::ALT, knob_rank(n, a))]
+        }
+    }
 }
 
-/// The deck's key id (= its LED index) that sends `mods` + `vk`, `None` for knobs and other codes.
+/// The control `sig` was written for, by this version or an earlier one, in the deck's own numbering
+/// ([`Control::protocol_id`]). `None` for a code that does not come from the app.
 ///
-/// Identifiant de la touche du deck (= indice de sa LED) qui envoie `mods` + `vk`, `None` pour les
-/// potentiomètres et les autres codes.
-pub fn key_of_code(mods: u8, vk: u16) -> Option<u8> {
-    match control_of_code(mods, vk)? {
+/// Commande pour laquelle `sig` a été écrit, par cette version ou une précédente, dans la numérotation interne
+/// du deck ([`Control::protocol_id`]). `None` pour un code qui ne vient pas de l'appli.
+pub fn control_of(sig: Signature) -> Option<Control> {
+    Control::all().into_iter().find(|&c| signatures_of(c).contains(&sig))
+}
+
+/// The deck's key id (= its LED index) that sends `sig`, `None` for knobs and other codes.
+///
+/// Identifiant de la touche du deck (= indice de sa LED) qui envoie `sig`, `None` pour les potentiomètres et
+/// les autres codes.
+pub fn key_of(sig: Signature) -> Option<u8> {
+    match control_of(sig)? {
         Control::Key(k) => Some(k),
         Control::Knob(..) => None,
     }
@@ -409,13 +421,19 @@ pub fn key_of_code(mods: u8, vk: u16) -> Option<u8> {
 ///
 /// Paquets écrivant les codes de l'appli ([`code_of`]) sur la couche `layer` (base 0).
 pub fn debug_program(layer: u8) -> Result<Vec<(Control, Vec<Packet>)>> {
-    let mut out = Vec::new();
-    for c in Control::all() {
-        let (modifiers, f) = code_of(c);
-        let chord = Chord { modifiers, key: protocol::hid_key::F13 + f };
-        out.push((c, protocol::bind_keyboard(c, layer, &[chord])?));
-    }
-    Ok(out)
+    Control::all().into_iter().map(|c| Ok((c, protocol::bind_media(c, layer, code_of(c))?))).collect()
+}
+
+/// [`debug_program`] for the custom firmware, which keeps the codes in RAM until it is told to save them: its
+/// flash is written once instead of 18 times, and no packet is lost meanwhile (it queues 7 of them).
+///
+/// [`debug_program`] pour le firmware maison, qui garde les codes en RAM jusqu'à ce qu'on lui dise de les
+/// enregistrer : sa flash est écrite une fois au lieu de 18, et aucun paquet ne se perd pendant ce temps (il en
+/// garde 7 en attente).
+pub fn debug_program_at_once(layer: u8) -> Result<Vec<Packet>> {
+    let programs = debug_program(layer)?;
+    let save = programs.last().map(|(_, p)| p[1..].to_vec()).unwrap_or_default();
+    Ok(programs.into_iter().map(|(_, p)| p[0]).chain(save).collect())
 }
 
 #[cfg(test)]
@@ -435,38 +453,83 @@ mod tests {
         }
     }
 
+    fn media(usage: u16) -> RawEvent {
+        let [lo, hi] = usage.to_le_bytes();
+        RawEvent {
+            kind: RawKind::Hid,
+            payload: RawPayload::Hid { usage_page: 0x0C, usage: 1, data: vec![0x05, lo, hi] },
+            ..key(0, true)
+        }
+    }
+
     #[test]
     fn preset_and_program_agree() {
         let m = Mapping::debug_preset();
-        // 18 codes + the bare F13..F24 of earlier versions / 18 codes + les F13..F24 seuls des versions précédentes
-        assert_eq!(m.map.len(), 18 + KEY_COUNT as usize);
-        assert_eq!(debug_program(0).unwrap().len(), 18);
-        let mut seen = std::collections::HashSet::new();
-        for c in Control::all() {
-            let (mods, f) = code_of(c);
-            // Never a bare F-key, always within F13..F24 / Jamais une touche F seule, toujours dans F13..F24
-            assert_ne!(mods, 0, "{c} sends a bare F-key");
-            assert!(f < 12, "{c} outside F13..F24");
-            let sig = Signature::Key { mods, vk: vk::F13 + f as u16 };
-            assert!(seen.insert(sig), "{c} shares its code");
-            assert_eq!(m.map.get(&sig), Some(&c));
-            assert_eq!(control_of_code(mods, vk::F13 + f as u16), Some(c));
-            let key = match c {
-                Control::Key(k) => Some(k),
-                Control::Knob(..) => None,
-            };
-            assert_eq!(key_of_code(mods, vk::F13 + f as u16), key);
+        // 18 codes + those of earlier versions (12 × 2 keys, 6 knob actions) / 18 codes + ceux des versions
+        // précédentes (12 × 2 touches, 6 actions de potentiomètre) : aucun n'est partagé.
+        assert_eq!(m.map.len(), 18 + 24 + 6);
+        for (c, packets) in debug_program(0).unwrap() {
+            // Reserved in the USB tables, and within what the deck can send / Réservé dans les tables USB, et
+            // dans ce que le deck peut envoyer.
+            let code = code_of(c);
+            assert!((0x10E..=0x14F).contains(&code), "{c} sends a code that has a use");
+            assert_eq!(packets[0][..13], [0x03, 0xFE, c.protocol_id(), 1, 2, 0, 0, 0, 0, 0, 0, code as u8, 1]);
+            for sig in signatures_of(c) {
+                assert_eq!(m.map.get(&sig), Some(&c));
+                assert_eq!(control_of(sig), Some(c));
+                assert_eq!(key_of(sig), matches!(c, Control::Key(_)).then(|| c.protocol_id() - 1));
+            }
+            // The current code is the one shown, not a former one / Le code actuel est celui affiché, pas un ancien.
+            assert_eq!(m.signature_of(c), Some(Signature::Consumer(code)));
         }
-        // Decks written by earlier versions / Decks écrits par les versions précédentes
-        for k in 0..KEY_COUNT {
-            assert_eq!(key_of_code(0, vk::F13 + k as u16), Some(k));
-            assert!(!seen.contains(&Signature::Key { mods: 0, vk: vk::F13 + k as u16 }));
+        // Same codes, saved once, at the end / Mêmes codes, enregistrés une seule fois, à la fin.
+        let at_once = debug_program_at_once(0).unwrap();
+        assert_eq!(at_once.len(), 18 + 3);
+        assert!(at_once[..18].iter().zip(debug_program(0).unwrap()).all(|(p, (_, one))| *p == one[0]));
+        assert!(at_once[..18].iter().all(|p| p[1] == 0xFE) && at_once[19][..4] == [0x03, 0xFD, 0xFE, 0xFF]);
+        for other in [
+            Signature::Consumer(0xE9),
+            Signature::Consumer(KEY_CODES + 12),
+            Signature::Key { mods: modifiers::CTRL, vk: vk::F13 },
+            Signature::Key { mods: 0, vk: vk::F13 + 12 },
+        ] {
+            assert_eq!(control_of(other), None);
         }
-        assert_eq!(control_of_code(KEY_CODE_MODS, vk::F13 + 12), None);
-        // The current code is the one shown, not the former alias / Le code actuel est celui affiché, pas l'ancien alias
-        for c in Control::all() {
-            assert_eq!(m.signature_of(c), Some(current_signature(c)));
-        }
+    }
+
+    /// (control, pressed) for each event decoded / (commande, appuyée) pour chaque événement décodé.
+    fn feed(d: &mut Decoder, m: &Mapping, usages: &[u16]) -> Vec<(Control, bool)> {
+        let events = usages.iter().flat_map(|&u| d.feed(&media(u), m)).collect::<Vec<_>>();
+        events
+            .into_iter()
+            .map(|e| match e {
+                Decoded::Control(e) => (e.control, e.pressed),
+                Decoded::Unknown(sig) => panic!("{sig} unknown"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn decode_media_codes() {
+        let m = Mapping::debug_preset();
+        let mut d = Decoder::default();
+        let (a, b) = (Control::Key(4), Control::Key(7));
+        let (left, right) = (Control::Knob(1, KnobAction::Ccw), Control::Knob(1, KnobAction::Cw));
+        let [ca, cb, cl, cr] = [a, b, left, right].map(code_of);
+        assert_eq!(feed(&mut d, &m, &[ca, 0, ca, 0]), [(a, true), (a, false), (a, true), (a, false)]);
+        // Each notch counts, even when the empty report in between got lost.
+        // Chaque cran compte, même si le rapport vide entre deux s'est perdu.
+        assert_eq!(feed(&mut d, &m, &[cr, 0, cr, cr, 0, cl, 0]).iter().filter(|e| e.1).count(), 4);
+        // Turned while a key is down: the key stays down, and runs its action once.
+        // Tourné pendant qu'une touche est enfoncée : elle le reste, et ne lance son action qu'une fois.
+        let turned = [(right, true), (right, false)];
+        assert_eq!(feed(&mut d, &m, &[ca, cr, ca, cr, ca]), [&[(a, true)][..], &turned, &turned].concat());
+        assert_eq!(feed(&mut d, &m, &[0]), [(a, false)]);
+        // A second key takes the place of the first / Une deuxième touche prend la place de la première.
+        assert_eq!(feed(&mut d, &m, &[ca, cb, 0]), [(a, true), (a, false), (b, true), (b, false)]);
+        // Codes the app did not write are reported once per press / Les codes étrangers à l'appli sont signalés une fois par appui.
+        assert_eq!(d.feed(&media(0xE9), &m), [Decoded::Unknown(Signature::Consumer(0xE9))]);
+        assert!(d.feed(&media(0), &m).is_empty());
     }
 
     #[test]
